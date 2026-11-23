@@ -574,16 +574,17 @@ final class Output {
         }
 
         private void writeLine(String text) throws IOException {
-            int close = text.lastIndexOf("): ");
-            int open = close >= 0 ? text.lastIndexOf('(', close) : -1;
-            int lineSeparator = close >= 0 ? text.lastIndexOf(':', close) : -1;
-            if (open > 0 && lineSeparator > open && decimal(text, lineSeparator + 1, close)) {
-                var unit = text.substring(0, open);
-                var sourceFile = text.substring(open + 1, lineSeparator);
-                var lineNumber = text.substring(lineSeparator + 1, close);
-                var sourceText = text.substring(close + 3);
-                writeSourceRow(unit, sourceFile, lineNumber, sourceText);
-                return;
+            for (int close = text.indexOf("): "); close >= 0; close = text.indexOf("): ", close + 3)) {
+                int open = text.lastIndexOf('(', close);
+                int lineSeparator = text.lastIndexOf(':', close);
+                if (open > 0 && lineSeparator > open && decimal(text, lineSeparator + 1, close)) {
+                    var unit = text.substring(0, open);
+                    var sourceFile = text.substring(open + 1, lineSeparator);
+                    var lineNumber = text.substring(lineSeparator + 1, close);
+                    var sourceText = text.substring(close + 3);
+                    writeSourceRow(unit, sourceFile, lineNumber, sourceText);
+                    return;
+                }
             }
 
             int separator = text.indexOf(": ");

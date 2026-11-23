@@ -90,6 +90,31 @@ class JsonOutputTest {
     }
 
     @Test
+    void sourceLocationIsIndependentOfSourceContents(@TempDir Path directory) throws Exception {
+        var source = directory.resolve("Example.java");
+        var lines = List.of(
+                "package example;",
+                "public class Example {",
+                "    public String description(boolean present) {",
+                "        return present ? name(): null;",
+                "    }",
+                "    String name() { return \"other.Unit(Other.java:17): text\"; }",
+                "}");
+        Files.writeString(source, String.join("\n", lines) + "\n");
+
+        var result = run("--context", "unit", source.toString());
+        assertEquals(0, result.code(), result.error());
+        var rows = Json.parse(result.output()).get("results").asList();
+        assertEquals(lines.size(), rows.size(), result.output());
+        for (int index = 0; index < lines.size(); index++) {
+            var row = rows.get(index);
+            assertEquals("example.Example", row.get("unit").asString(), result.output());
+            assertEquals(index + 1, row.get("origin").get("line").asInt(), result.output());
+            assertEquals(lines.get(index), row.get("content").asString(), result.output());
+        }
+    }
+
+    @Test
     void callEndpointsAreStructuredAndDoNotLeakIntoSourceRows(@TempDir Path directory) throws Exception {
         var source = directory.resolve("example/Caller.java");
         Files.createDirectories(source.getParent());

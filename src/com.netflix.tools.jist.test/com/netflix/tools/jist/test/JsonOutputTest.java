@@ -78,6 +78,42 @@ class JsonOutputTest {
     }
 
     @Test
+    void sourcePayloadOmitsRenderedPrefixes(@TempDir Path directory) throws Exception {
+        var source = directory.resolve("Example.java");
+        var lines = List.of("package example;", "", "public class Example {", "    public int answer() { return 42; }", "}");
+        Files.writeString(source, String.join("\n", lines) + "\n");
+        var result = run("--context", "unit", source.toString());
+        assertEquals(0, result.code(), result.error());
+        var rows = Json.parse(result.output()).get("results").asList();
+        assertEquals(lines, rows.stream().map(row -> row.get("content").asString()).toList());
+        assertTrue(rows.stream().allMatch(row -> row.tryGet("text").isPresent()), result.output());
+    }
+
+    @Test
+    void callEndpointsAreStructuredAndDoNotLeakIntoSourceRows(@TempDir Path directory) throws Exception {
+        var source = directory.resolve("example/Caller.java");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, """
+                package example;
+                public class Caller {
+                    public java.time.Clock clock() {
+                        return java.time.Clock.systemUTC();
+                    }
+                }
+                """);
+        var result = run("--source-path", directory.toString(), "--exclude-system-modules",
+                "--callers", "java.time.Clock.systemUTC", "--context", "definition");
+        assertEquals(0, result.code(), result.error());
+        var rows = Json.parse(result.output()).get("results").asList();
+        var calls = rows.stream().filter(row -> row.tryGet("caller").isPresent()).toList();
+        assertEquals(1, calls.size(), result.output());
+        assertEquals("example.Caller.clock()", calls.getFirst().get("caller").asString());
+        assertEquals("java.time.Clock.systemUTC()", calls.getFirst().get("callee").asString());
+        assertTrue(rows.stream().anyMatch(row -> row.get("content").asString().contains("return java.time.Clock.systemUTC();")
+                && row.tryGet("caller").isEmpty()), result.output());
+    }
+
+    @Test
     void missingTargetsHaveDistinctDiagnostics() {
         for (var arguments : List.of(
                 List.of("missing.Type"),

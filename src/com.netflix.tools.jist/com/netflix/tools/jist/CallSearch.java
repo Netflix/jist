@@ -197,7 +197,9 @@ final class CallSearch implements Closeable {
             if (file != null) output.sourceOrigin(unit, file, origin);
         }
         var prefix = file != null && line > 0 ? unit + "(" + file + ":" + line + "): " : unit + ": ";
-        out.println(prefix + callerSignature + " -> " + context.signature(callee));
+        var calleeSignature = context.signature(callee);
+        if (out instanceof Output.CallOutput output) output.call(callerSignature, calleeSignature);
+        out.println(prefix + callerSignature + " -> " + calleeSignature);
         return true;
     }
 

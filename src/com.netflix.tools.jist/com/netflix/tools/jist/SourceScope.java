@@ -38,7 +38,7 @@ enum SourceScope {
         try {
             return valueOf(value.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new ToolException(1, "Unknown source scope: " + value + "; expected " + ACCEPTED);
+            throw new ToolException(1, "Unknown context scope: " + value + "; expected " + ACCEPTED);
         }
     }
 }

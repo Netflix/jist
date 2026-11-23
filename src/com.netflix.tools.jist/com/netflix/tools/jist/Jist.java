@@ -91,7 +91,7 @@ public final class Jist implements ToolProvider, OptionChecker {
                     throw new ToolException(1, "--referenced-types cannot be combined with another query");
                 }
                 if (opts.source() != null && opts.source() != SourceScope.NONE) {
-                    throw new ToolException(1, "--referenced-types lists types and accepts only --source none");
+                    throw new ToolException(1, "--referenced-types lists types and accepts only --context none");
                 }
                 try (var environment = new SearchEnvironment(opts)) {
                     out = formattedOutput(opts, out, err, terminal, new OriginResolver(environment, opts));
@@ -165,7 +165,7 @@ public final class Jist implements ToolProvider, OptionChecker {
                                 || opts.source() == SourceScope.DOC
                                 || opts.source() == SourceScope.SYMBOL
                                 || opts.source() == SourceScope.NONE) {
-                            throw new ToolException(1, "--usages accepts source body, definition, type, or unit");
+                            throw new ToolException(1, "--usages accepts --context body, definition, type, or unit");
                         }
                         new UsageSearch(environment).listUsages(opts, out, err);
                         return 0;

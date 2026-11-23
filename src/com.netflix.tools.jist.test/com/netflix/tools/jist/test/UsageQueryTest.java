@@ -677,10 +677,10 @@ class UsageQueryTest {
                 "com.example.Target.run");
 
         assertEquals(1, signature.exitCode());
-        assertTrue(signature.error().contains("--usages accepts source body, definition, type, or unit"),
+        assertTrue(signature.error().contains("--usages accepts --context body, definition, type, or unit"),
                 signature.error());
         assertEquals(1, documentation.exitCode());
-        assertTrue(documentation.error().contains("--usages accepts source body, definition, type, or unit"),
+        assertTrue(documentation.error().contains("--usages accepts --context body, definition, type, or unit"),
                 documentation.error());
     }
 

@@ -33,7 +33,7 @@ Jist is a symbol search and semantic relationship tool for Java compilation cont
   its fallback. A Java file on a directory source path supersedes matching ClassFiles so uncompiled
   project changes are visible. Archive source enriches the matching ClassFile instead. Both are
   anchored by the owning compilation unit.
-- `-s`/`--source none|body|signature|doc|definition|symbol|type|unit` selects source detail. `none`
+- `-c`/`--context none|body|signature|doc|definition|symbol|type|unit` selects source detail. `none`
   prints symbols without source text, `body` prints attached-source lines named by selected methods' ClassFile
   line-number tables, `signature` is the default literal source header, `doc` spans from associated
   Javadoc through the end of the signature (including intervening source lines), `definition` is
@@ -51,7 +51,7 @@ Jist is a symbol search and semantic relationship tool for Java compilation cont
 - If source output is unavailable, warn once per compilation unit on standard error and fall back to
   deterministic ClassFile presentation without claiming source line numbers. When a record's source
   is available, implicitly declared accessors, canonical constructors, and object methods use that
-  fallback without warning if no explicit declaration matches. `--source none` and symbol-only
+  fallback without warning if no explicit declaration matches. `--context none` and symbol-only
   listings do not warn.
 - Command-line preparation activates project compilation options from the nearest applicable
   `.java-tool-options/jist.args` file. No other project metadata discovery is performed.
@@ -70,7 +70,7 @@ UNIT(SourceFile.java:LINE): SOURCE_LINE
 ```
 
 With no source text, the right side is the enclosing symbol and available debug coordinates remain
-on the left. `--source definition|type|unit` widens usage matches; signature and doc source are not
+on the left. `--context definition|type|unit` widens usage matches; signature and doc source are not
 valid for a usage. Zero usages is a successful empty result. Method usage includes overriding declarations and
 references resolved to overrides. Usage lookup scans ClassFiles first, then uses lexical filtering
 and javac attribution to supplement project source. When highlighting is active, confirmed attached

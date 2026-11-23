@@ -70,7 +70,9 @@ class HelpTest {
         var error = new StringWriter();
 
         assertEquals(0, checker.isSupportedOption("__complete"));
-        assertEquals(1, checker.isSupportedOption("--source"));
+        for (var option : List.of("--context", "-c", "--source", "-s")) {
+            assertEquals(1, checker.isSupportedOption(option), option);
+        }
         assertEquals(1, checker.isSupportedOption("-classpath"));
         assertEquals(1, checker.isSupportedOption("--visibility"));
         assertEquals(1, checker.isSupportedOption("--format"));
@@ -89,11 +91,45 @@ class HelpTest {
                 "--source", "si");
 
         assertEquals(0, exitCode, error.toString());
-        assertEquals(List.of("signature\tRead source at the selected scope", ":0"),
+        assertEquals(List.of("signature\tShow source context at the selected scope", ":0"),
                 output.toString()
                       .lines()
                       .toList());
         assertEquals("", error.toString());
+    }
+
+    @Test
+    void contextOptionsPreserveScopesTargetsAndLastOptionWins() throws Exception {
+        for (var name : List.of("--context", "-c", "--source", "-s")) {
+            for (var scope : List.of("none", "body", "signature", "doc", "definition", "symbol", "type", "unit")) {
+                for (var arguments : List.of(new String[] {name, scope, "example.Store.save"},
+                        new String[] {name + "=" + scope, "example.Store.save"})) {
+                    var options = Options.parse(arguments);
+                    assertEquals(scope.toUpperCase(java.util.Locale.ROOT), String.valueOf(options.source()));
+                    assertEquals("example.Store.save", options.target());
+                }
+            }
+        }
+        for (var arguments : List.of(new String[] {"--source", "type", "-c", "unit"},
+                new String[] {"--context", "type", "-s", "unit"})) {
+            assertEquals("UNIT", String.valueOf(Options.parse(arguments).source()));
+        }
+    }
+
+    @Test
+    void advertisesContextWithoutAdvertisingCompatibilityAliases() {
+        var jist = new Jist();
+        var output = new StringWriter();
+        var error = new StringWriter();
+        assertEquals(0, jist.run(false, new PrintWriter(output), new PrintWriter(error), "--help"), error.toString());
+        assertTrue(output.toString().contains("-c, --context"), output.toString());
+        assertFalse(output.toString().contains("--source <"), output.toString());
+        output.getBuffer().setLength(0);
+        assertEquals(0, jist.run(false, new PrintWriter(output), new PrintWriter(error), "__complete", "-"), error.toString());
+        var names = output.toString().lines().map(line -> line.split("\\t", 2)[0]).toList();
+        assertTrue(names.containsAll(List.of("--context", "-c")), output.toString());
+        assertFalse(names.contains("--source"), output.toString());
+        assertFalse(names.contains("-s"), output.toString());
     }
 
     @Test
@@ -163,7 +199,7 @@ class HelpTest {
                 "__complete", "");
 
         assertEquals(0, exitCode, error.toString());
-        assertTrue(output.toString().contains("none\tRead source at the selected scope\n"), output.toString());
+        assertTrue(output.toString().contains("none\tShow source context at the selected scope\n"), output.toString());
         assertEquals("jist: picked up options from .java-tool-options/jist.args\n", error.toString());
     }
 
@@ -210,6 +246,8 @@ class HelpTest {
             "--limit-modules",
             "--visibility",
             "--format",
+            "--context",
+            "-c",
             "-e",
             "--regexp",
             "--subtypes",
@@ -326,8 +364,8 @@ class HelpTest {
                   -N, --no-line-number                    Suppress source line numbers
                   --break                                 Separate non-consecutive source matches
 
-                Source enrichment:
-                  -s, --source <scope>                    Read source at the selected scope
+                Source context:
+                  -c, --context <scope>                   Show source context at the selected scope
                                                             none, body, signature (default), doc,
                                                             definition, symbol, type, or unit
                   -h, -?, --help                          Print this help message

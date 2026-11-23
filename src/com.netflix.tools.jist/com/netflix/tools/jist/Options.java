@@ -331,8 +331,8 @@ public record Options(
                   -N, --no-line-number                    Suppress source line numbers
                   --break                                 Separate non-consecutive source matches
 
-                Source enrichment:
-                  -s, --source <scope>                    Read source at the selected scope
+                Source context:
+                  -c, --context <scope>                   Show source context at the selected scope
                                                             none, body, signature (default), doc,
                                                             definition, symbol, type, or unit
                   -h, -?, --help                          Print this help message

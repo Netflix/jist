@@ -70,12 +70,14 @@ final class JistCommandLine {
     private final ToolOption callers = option("--callers", "TYPE-OR-MEMBER", "Find calls to a member or a type's declared executables");
     private final ToolOption callees = option("--callees", "TYPE-OR-MEMBER", "Find calls from a member or a type's declared executables");
     private final ToolOption direct = flag("--direct", "Include only direct relationships");
-    private final ToolOption source = ToolOption.builder("--source")
-            .alias("-s")
+    private final ToolOption source = ToolOption.builder("--context")
+            .alias("-c")
+            .hiddenAlias("--source")
+            .hiddenAlias("-s")
             .argument("SCOPE")
             .choices("none", "body", "signature", "doc", "definition", "symbol",
                     "type", "unit")
-            .description("Read source at the selected scope")
+            .description("Show source context at the selected scope")
             .build();
     private final ToolOption color = ToolOption.builder("--color")
             .argument("WHEN")

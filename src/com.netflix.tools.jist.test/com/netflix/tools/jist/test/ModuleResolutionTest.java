@@ -218,11 +218,48 @@ class ModuleResolutionTest {
                 "--add-modules", "java.base", "--output", image.toString()), error.toString());
         Files.createSymbolicLink(image.resolve("jmods"), Path.of(System.getProperty("java.home"), "jmods"));
 
-        var result = run("--system", image.toString(), "-l", "--kind", "module");
+        for (var release : List.of(List.<String>of(), List.of("--release", "17"),
+                List.of("--release", "17", "--add-modules", "java.base"))) {
+            var arguments = new java.util.ArrayList<>(List.of("--system", image.toString(), "-l", "--kind", "module"));
+            arguments.addAll(release);
+            var result = run(arguments.toArray(String[]::new));
 
-        assertEquals(0, result.exitCode(), result.error());
-        assertEquals("module java.base@" + Object.class.getModule().getDescriptor().rawVersion().orElseThrow() + "\n", result.output());
-        assertEquals("", result.error());
+            assertEquals(0, result.exitCode(), result.error());
+            assertEquals("module java.base@" + Object.class.getModule().getDescriptor().rawVersion().orElseThrow() + "\n", result.output());
+            assertEquals("", result.error());
+        }
+    }
+
+    @Test
+    void releasePlatformResolvesModulesMissingFromTheSystemImage(@TempDir Path directory) throws Exception {
+        var image = directory.resolve("runtime");
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var jlink = java.util.spi.ToolProvider.findFirst("jlink").orElseThrow();
+        assertEquals(0, jlink.run(new PrintWriter(output), new PrintWriter(error),
+                "--add-modules", "java.base", "--output", image.toString()), error.toString());
+        var sources = Files.createDirectories(directory.resolve("src/desktop.app"));
+        Files.writeString(sources.resolve("module-info.java"), "module desktop.app { requires java.desktop; }\n");
+        var type = sources.resolve("app/Palette.java");
+        Files.createDirectories(type.getParent());
+        Files.writeString(type, """
+                package app;
+                public class Palette {
+                    /** Returns the selected color. */
+                    public java.awt.Color color() { return java.awt.Color.RED; }
+                }
+                """);
+
+        for (var release : List.of("11", "17", Integer.toString(Runtime.version().feature()))) {
+            var result = run("--system", image.toString(), "--release", release,
+                    "--module-source-path", directory.resolve("src").toString(), "--module", "desktop.app",
+                    "--exclude-system-modules", "--source", "doc", "--kind", "method", "app.Palette.color");
+
+            assertEquals(0, result.exitCode(), release + ": " + result.error());
+            assertTrue(result.output().contains("Returns the selected color."), result.output());
+            assertTrue(result.output().contains("public java.awt.Color color()"), result.output());
+            assertEquals("", result.error());
+        }
     }
 
     @Test

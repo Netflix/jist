@@ -16,16 +16,20 @@ package com.netflix.tools.jist.test;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import javax.tools.ToolProvider;
 
 import com.netflix.tools.jist.Jist;
 import com.netflix.tools.json.Json;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -136,6 +140,134 @@ class JsonOutputTest {
         assertEquals("java.time.Clock.systemUTC()", calls.getFirst().get("callee").asString());
         assertTrue(rows.stream().anyMatch(row -> row.get("content").asString().contains("return java.time.Clock.systemUTC();")
                 && row.tryGet("caller").isEmpty()), result.output());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"signature", "doc", "definition", "symbol", "type", "unit", "body"})
+    void sourceContextIdentifiesSelectedNestedOverloads(String scope, @TempDir Path directory) throws Exception {
+        var source = directory.resolve("Outer.java");
+        var lines = List.of(
+                "package example;",
+                "public class Outer {",
+                "    public static class Inner {",
+                "        /** Run without input. */",
+                "        public void run() {",
+                "            helper();",
+                "        }",
+                "        /** Run with input. */",
+                "        public void run(String value) {",
+                "            helper();",
+                "        }",
+                "        private void helper() {}",
+                "    }",
+                "}");
+        Files.writeString(source, String.join("\n", lines) + "\n");
+        var classes = Files.createDirectory(directory.resolve("classes"));
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-g", "-d", classes.toString(), source.toString()));
+        var archive = directory.resolve("sources.zip");
+        try (var fileSystem = FileSystems.newFileSystem(archive, Map.of("create", "true"))) {
+            var attached = fileSystem.getPath("/example/Outer.java");
+            Files.createDirectories(attached.getParent());
+            Files.copy(source, attached);
+        }
+
+        for (boolean compiled : List.of(false, true)) {
+            if (!compiled && scope.equals("body")) continue;
+            var arguments = new ArrayList<>(List.of("--no-heading", "--kind", "method", "--context", scope));
+            if (compiled) {
+                arguments.addAll(List.of("--class-path", classes.toString(), "--source-path", archive.toString(),
+                        "example.Outer.Inner.run"));
+            } else {
+                arguments.add(source + ".Inner.run");
+            }
+            var result = run(arguments.toArray(String[]::new));
+            assertEquals(0, result.code(), result.error());
+            assertEquals("", result.error());
+            var rows = Json.parse(result.output()).get("results").asList();
+            var declarations = rows.stream().flatMap(row -> row.tryGet("declarations").stream())
+                    .flatMap(value -> value.asList().stream()).toList();
+            assertEquals(2, declarations.size(), result.output());
+            assertEquals(List.of("example.Outer.Inner.run()", "example.Outer.Inner.run(String)"),
+                    declarations.stream().map(value -> value.get("symbol").asString()).toList());
+            for (int index = 0; index < declarations.size(); index++) {
+                var declaration = declarations.get(index);
+                assertEquals("method", declaration.get("kind").asString());
+                assertEquals(5 + index * 4, declaration.get("range").get(0).asInt());
+                assertEquals(7 + index * 4, declaration.get("range").get(1).asInt());
+            }
+            assertTrue(rows.stream().allMatch(row -> row.get("unit").asString().equals("example.Outer")), result.output());
+            assertEquals(rows.size(), rows.stream().map(row -> row.get("origin").get("line").asInt()).distinct().count(), result.output());
+            if (scope.equals("unit")) {
+                assertEquals(lines, rows.stream().map(row -> row.get("content").asString()).toList());
+            }
+            var plain = run(false, arguments.toArray(String[]::new));
+            assertEquals(0, plain.code(), plain.error());
+            assertEquals(plain.output(), rows.stream().map(row -> row.get("text").asString() + "\n")
+                    .collect(java.util.stream.Collectors.joining()), result.output());
+        }
+    }
+
+    @Test
+    void declarationIdentityIsIndependentOfHierarchySourceDepth(@TempDir Path directory) throws Exception {
+        var api = directory.resolve("Api.java");
+        Files.writeString(api, "package example; public interface Api { void run(java.util.List<String> values); }\n");
+        var source = directory.resolve("Outer.java");
+        Files.writeString(source, """
+                package example;
+                import java.util.List;
+                public class Outer {
+                    public static class Inner implements Api {
+                        public void run(List<String> values) {}
+                    }
+                }
+                """);
+        var classes = Files.createDirectory(directory.resolve("classes"));
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-g", "-d", classes.toString(), api.toString(), source.toString()));
+        var archive = directory.resolve("sources.zip");
+        try (var fileSystem = FileSystems.newFileSystem(archive, Map.of("create", "true"))) {
+            Files.createDirectories(fileSystem.getPath("/example"));
+            for (var file : List.of(api, source)) {
+                Files.copy(file, fileSystem.getPath("/example/" + file.getFileName()));
+            }
+        }
+        for (var scope : List.of("signature", "doc", "definition", "symbol", "type", "unit", "body")) {
+            var result = run("--class-path", classes.toString(), "--source-path", archive.toString(),
+                    "--exclude-system-modules", "--overrides", "example.Api.run", "--context", scope);
+            assertEquals(0, result.code(), result.error());
+            assertEquals("", result.error());
+            var declarations = Json.parse(result.output()).get("results").asList().stream()
+                    .flatMap(row -> row.tryGet("declarations").stream()).flatMap(value -> value.asList().stream()).toList();
+            assertEquals(1, declarations.size(), result.output());
+            var declaration = declarations.getFirst();
+            assertEquals("example.Outer.Inner.run(List<String>)", declaration.get("symbol").asString(), scope);
+            assertEquals("method", declaration.get("kind").asString());
+            assertEquals(5, declaration.get("range").get(0).asInt());
+            assertEquals(5, declaration.get("range").get(1).asInt());
+        }
+    }
+
+    @Test
+    void declarationMetadataTracksEachCompilationUnit(@TempDir Path directory) throws Exception {
+        var sources = Files.createDirectories(directory.resolve("example"));
+        for (var name : List.of("First", "Second")) {
+            Files.writeString(sources.resolve(name + ".java"), "package example;\npublic class " + name
+                    + " {\n    public void run() {}\n}\n");
+        }
+        var result = run("--source-path", directory.toString(), "--exclude-system-modules",
+                "--kind", "method", "-e", "^run$", "--context", "unit");
+        assertEquals(0, result.code(), result.error());
+        var rows = Json.parse(result.output()).get("results").asList();
+        var selected = rows.stream().filter(row -> row.tryGet("declarations").isPresent()).toList();
+        assertEquals(2, selected.size(), result.output());
+        for (var row : selected) {
+            var declarations = row.get("declarations").asList();
+            assertEquals(1, declarations.size(), result.output());
+            assertEquals(row.get("unit").asString() + ".run()", declarations.getFirst().get("symbol").asString());
+            assertEquals(3, declarations.getFirst().get("range").get(0).asInt());
+            assertEquals(3, declarations.getFirst().get("range").get(1).asInt());
+        }
     }
 
     @Test
@@ -288,7 +420,12 @@ class JsonOutputTest {
     }
 
     private static Result run(String... arguments) {
-        var options = new ArrayList<>(List.of("--limit-modules", "java.base", "--format", "json"));
+        return run(true, arguments);
+    }
+
+    private static Result run(boolean json, String... arguments) {
+        var options = new ArrayList<>(List.of("--limit-modules", "java.base"));
+        if (json) options.addAll(List.of("--format", "json"));
         options.addAll(List.of(arguments));
         var output = new StringWriter();
         var error = new StringWriter();

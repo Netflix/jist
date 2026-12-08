@@ -1762,13 +1762,23 @@ class ClassQueryTest {
     }
 
     @Test
-    void signatureScopeIncludesDeclarationAnnotations() {
-        var result = run("-s", "none", "java.lang.Thread.stop");
+    void signatureScopeIncludesDeclarationAnnotations(@TempDir Path directory) throws IOException {
+        var source = directory.resolve("AnnotatedApi.java");
+        Files.writeString(source, """
+                package example;
+                public class AnnotatedApi {
+                    @Deprecated(since = "1.2", forRemoval = true)
+                    public final void legacy() {}
+                }
+                """);
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-d", directory.toString(), source.toString()));
+        var result = run("--system", "none", "--class-path", directory.toString(), "-s", "none", "example.AnnotatedApi.legacy");
 
         assertEquals(0, result.exitCode(), result.error());
         assertTrue(result.output().contains("@Deprecated(since = \"1.2\""),
                 result.output());
-        assertTrue(result.output().contains("public final void stop()"),
+        assertTrue(result.output().contains("public final void legacy()"),
                 result.output());
     }
 

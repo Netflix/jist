@@ -28,6 +28,7 @@ import java.lang.constant.MethodTypeDesc;
 import java.lang.reflect.AccessFlag;
 import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.ExecutableElement;
+import javax.lang.model.element.Modifier;
 import javax.lang.model.element.NestingKind;
 import javax.lang.model.element.TypeElement;
 
@@ -47,6 +48,7 @@ final class CallSearch implements Closeable {
     private final Set<String> selectedModules;
     private final Set<String> incoming = new HashSet<>();
     private final Set<String> outgoing = new HashSet<>();
+    private final Set<String> finalOwners = new HashSet<>();
     private final Set<String> emitted = new HashSet<>();
     private final Set<String> sourceLines = new HashSet<>();
 
@@ -99,6 +101,10 @@ final class CallSearch implements Closeable {
         for (var element : members) {
             if (element instanceof ExecutableElement method && matches(member, method)) {
                 selected.add(analysis.key(method));
+                var owner = (TypeElement) method.getEnclosingElement();
+                if (owner.getModifiers().contains(Modifier.FINAL)) {
+                    finalOwners.add(owner.getQualifiedName().toString());
+                }
                 found = true;
             }
         }
@@ -109,6 +115,15 @@ final class CallSearch implements Closeable {
         if (member == null) return true;
         if (member.equals("new")) return method.getKind() == ElementKind.CONSTRUCTOR;
         return method.getSimpleName().contentEquals(member);
+    }
+
+    private boolean mayMatchIncoming(String owner, String methodName) {
+        return incoming.stream().anyMatch(key -> {
+            int separator = key.indexOf('#');
+            if (!key.startsWith("#" + methodName + "(", separator)) return false;
+            if (key.startsWith(owner + "#")) return true;
+            return !methodName.equals("<init>") && !finalOwners.contains(key.substring(0, separator));
+        });
     }
 
     void search(PrintWriter out) throws IOException, ToolException {
@@ -343,8 +358,7 @@ final class CallSearch implements Closeable {
                     var owner = invoke.owner().asInternalName().replace('/', '.').replace('$', '.');
                     var methodName = invoke.name().stringValue();
                     var callerPrefix = name + "#" + lexical.methodName().stringValue();
-                    if (incoming.stream().anyMatch(key -> methodName.equals("<init>")
-                            ? key.startsWith(owner + "#<init>(") : key.contains("#" + methodName + "("))
+                    if (mayMatchIncoming(owner, methodName)
                             || outgoing.stream().anyMatch(key -> key.startsWith(callerPrefix + "("))) {
                         var callee = analysis.method(owner, methodName, invoke.type().stringValue());
                         if (!incoming.contains(analysis.key(callee)) && outgoing.stream().noneMatch(key -> key.startsWith(callerPrefix + "("))) {

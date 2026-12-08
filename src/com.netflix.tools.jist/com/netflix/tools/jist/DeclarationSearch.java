@@ -558,7 +558,7 @@ final class DeclarationSearch {
                     unitName,
                     sourceFileName,
                     parsed.model(),
-                    parsed.structure().attribution(),
+                    parsed.structure(),
                     List.of(model));
             matches = opts.listOnly()
                             || opts.source() == SourceScope.BODY
@@ -568,7 +568,7 @@ final class DeclarationSearch {
                     : contextMatches(parsed.structure(), opts);
         } else {
             symbolSource = new SymbolSource(classLocation, null, unitName, sourceFileName, null,
-                    Map.of(), List.of(model));
+                    null, List.of(model));
             matches = compiledMatches != null ? compiledMatches
                     : contextMatches(model, binaryName, classFlags, Map.of(), opts, visibility);
         }
@@ -589,7 +589,7 @@ final class DeclarationSearch {
             var sourceModel = SourceModel.parse(source.bytes());
             var structure = sourceModel.structure("module-info.java", Visibility.ALL);
             var symbolSource = new SymbolSource(classLocation, source.origin(), moduleName, "module-info.java", sourceModel,
-                    structure.attribution(), List.of(model));
+                    structure, List.of(model));
             var matches = contextMatches(structure, opts);
             if (!matches.isEmpty()) {
                 emittedSources.add(source.origin());
@@ -626,7 +626,7 @@ final class DeclarationSearch {
                     packageName,
                     "package-info.java",
                     sourceModel,
-                    structure.attribution(),
+                    structure,
                     packageInfo != null ? List.of(packageInfo) : List.of());
             var matches = contextMatches(structure, opts);
             if (!matches.isEmpty()) {
@@ -724,7 +724,7 @@ final class DeclarationSearch {
                         }
                         printSymbolContext(
                                 new SymbolSource(null, origin, unitName, fileName, model,
-                                        structure.attribution(), List.of()),
+                                        structure, List.of()),
                                 matches,
                                 opts,
                                 out);
@@ -1668,8 +1668,12 @@ final class DeclarationSearch {
             String unitName,
             String sourceFileName,
             SourceModel model,
-            Map<String, Attribution> attribution,
-            List<ClassModel> classes) {}
+            SourceStructure structure,
+            List<ClassModel> classes) {
+        Map<String, Attribution> attribution() {
+            return structure != null ? structure.attribution() : Map.of();
+        }
+    }
 
     private record ContextMatch(String key, String symbol, SymbolKind kind,
             String listedName, Attribution attribution, boolean implicitRecordMember) {}
@@ -1722,14 +1726,13 @@ final class DeclarationSearch {
             var owner = names.getFirst();
             var selected = opts.withTargetAndKinds(query.member() != null ? owner + "." + query.member() : owner,
                     opts.kinds());
-            var attribution = structure.attribution();
             var source = new SymbolSource(
                     null,
                     unitLocation(file),
                     owner,
                     file.getFileName().toString(),
                     model,
-                    attribution,
+                    structure,
                     List.of());
             printSymbolContext(source, contextMatches(structure, selected), selected, out);
             return;
@@ -1788,7 +1791,7 @@ final class DeclarationSearch {
                 structure.classNames().getFirst(),
                 sourceFile.getFileName().toString(),
                 model,
-                structure.attribution(),
+                structure,
                 List.of());
         printSymbolContext(source, contextMatches(structure, opts), opts, out);
     }
@@ -1822,6 +1825,27 @@ final class DeclarationSearch {
         }
     }
 
+    private static ToolException missingSymbol(SymbolSource source, Options opts) {
+        var target = opts.target();
+        var message = "Symbol not found: " + target;
+        int separator = target == null ? -1 : target.lastIndexOf('.');
+        if (separator > 0) {
+            var owner = target.substring(0, separator);
+            var member = target.substring(separator + 1);
+            if (member.equals("<init>") || member.equals(owner.substring(owner.lastIndexOf('.') + 1))) {
+                var constructor = owner + ".new";
+                var selected = opts.withTargetAndKinds(constructor, Set.of(SymbolKind.METHOD));
+                var matches = source.structure() != null ? contextMatches(source.structure(), selected)
+                        : contextMatches(source.classes(), source.attribution(), selected,
+                                opts.visibility() != null ? opts.visibility() : Visibility.LIBRARY);
+                if (!matches.isEmpty()) {
+                    message += "; select constructors with '" + constructor + "'";
+                }
+            }
+        }
+        return ToolException.notFound(message);
+    }
+
     private void printSymbolContext(SymbolSource source, List<ContextMatch> matches, Options opts,
             PrintWriter out)
             throws IOException, ToolException {
@@ -1835,7 +1859,7 @@ final class DeclarationSearch {
             if (!opts.kinds().isEmpty()) {
                 return;
             }
-            throw ToolException.notFound("Symbol not found: " + opts.target());
+            throw missingSymbol(source, opts);
         }
         if (out instanceof SymbolOutput output && output.listOnly()) {
             var location = new Output.SymbolLocation(source.classLocation(), source.sourceLocation(), source.sourceFileName());
@@ -1866,6 +1890,18 @@ final class DeclarationSearch {
             output.classOrigin(source.unitName(), source.classLocation());
         }
         var model = source.model();
+        if (opts.format() == OutputFormat.JSON && out instanceof Output.DeclarationOutput output) {
+            var listedNames = source.structure() != null ? source.structure().listedNames() : Map.<String, String>of();
+            output.declarations(source.unitName(), model == null || opts.source() == SourceScope.NONE ? List.of()
+                    : matches.stream().sorted(Comparator.comparingInt((ContextMatch match) -> {
+                        int line = match.attribution().declaration().startLine();
+                        return line > 0 ? line : Integer.MAX_VALUE;
+                    }).thenComparing(ContextMatch::listedName)).map(match -> {
+                        var declaration = match.attribution().declaration();
+                        return new Output.Declaration(match.kind(), listedNames.getOrDefault(match.key(), match.listedName()),
+                                declaration.startLine(), declaration.endLine());
+                    }).toList());
+        }
         if (opts.source() == SourceScope.NONE && source.classes().isEmpty()) {
             printSourceDeclarations(Path.of(source.sourceLocation()), opts, out,
                     matches.stream()
@@ -2362,7 +2398,7 @@ final class DeclarationSearch {
                 .orElse(unitName.substring(unitName.lastIndexOf('.') + 1) + JAVA_EXT);
         if (opts.source() == SourceScope.NONE) {
             return new SymbolSource(classLocation, null, unitName, declaredSourceFile, null,
-                    Map.of(), classes);
+                    null, classes);
         }
         var sourceFile = outer.findAttribute(Attributes.sourceFile());
         if (sourceFile.isPresent()) {
@@ -2376,7 +2412,7 @@ final class DeclarationSearch {
                 if (source.javaSource()) {
                     var model = SourceModel.parse(source.bytes());
                     return new SymbolSource(classLocation, source.origin(), unitName, declaredSourceFile, model,
-                            model.attributions(classes, visibility), classes);
+                            model.structure(declaredSourceFile, visibility), classes);
                 }
                 return new SymbolSource(
                         classLocation,
@@ -2386,19 +2422,19 @@ final class DeclarationSearch {
                         opts.source() == SourceScope.BODY || opts.source() == SourceScope.UNIT
                                 ? SourceModel.parse(source.bytes())
                                 : null,
-                        Map.of(),
+                        null,
                         classes);
             }
         }
         var systemSource = findSystemSource(outerInternalName, classLocation, environment.systemSourceLocation());
         if (systemSource == null) {
             return new SymbolSource(classLocation, null, unitName, declaredSourceFile, null,
-                    Map.of(), classes);
+                    null, classes);
         }
         var location = systemSource.origin();
         var model = SourceModel.parse(systemSource.bytes());
         return new SymbolSource(classLocation, location, unitName, declaredSourceFile, model,
-                model.attributions(classes, visibility), classes);
+                model.structure(declaredSourceFile, visibility), classes);
     }
 
     private record SourceContent(byte[] bytes, String relativePath, String origin) {}

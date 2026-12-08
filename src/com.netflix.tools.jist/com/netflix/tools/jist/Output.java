@@ -35,6 +35,12 @@ final class Output {
 
     record SourceRange(String location, int lineCount, int startLine, int endLine) {}
 
+    record Declaration(SymbolKind kind, String symbol, int startLine, int endLine) {}
+
+    interface DeclarationOutput {
+        void declarations(String unit, List<Declaration> declarations);
+    }
+
     record SymbolLocation(String classLocation, String sourceLocation, String sourceFile) {
         static SymbolLocation of(String location, SourceRange source) {
             var sourceLocation = source != null ? source.location()
@@ -60,7 +66,7 @@ final class Output {
         void call(String caller, String callee);
     }
 
-    static final class JsonPrintWriter extends PrintWriter implements ResultOutput, CallOutput {
+    static final class JsonPrintWriter extends PrintWriter implements ResultOutput, CallOutput, DeclarationOutput {
         private final JsonWriter json;
 
         JsonPrintWriter(PrintWriter delegate) {
@@ -104,6 +110,12 @@ final class Output {
             json.callee = callee;
         }
 
+        @Override
+        public void declarations(String unit, List<Declaration> declarations) {
+            json.declarationUnit = unit;
+            json.declarations = declarations;
+        }
+
         void failure(int exitCode, String kind, String message) {
             json.exitCode = exitCode;
             json.diagnosticKind = kind;
@@ -132,6 +144,8 @@ final class Output {
         private String content;
         private String caller;
         private String callee;
+        private String declarationUnit;
+        private List<Declaration> declarations = List.of();
 
         JsonWriter(Writer delegate) {
             this.delegate = delegate;
@@ -180,6 +194,11 @@ final class Output {
             writeField("content", content, true);
             writeField("caller", caller, true);
             writeField("callee", callee, true);
+            if (!declarations.isEmpty() && Objects.equals(unit, declarationUnit) && origin != null && origin.line() != null) {
+                writeDeclarations();
+                declarations = List.of();
+                declarationUnit = null;
+            }
             if (origin != null) {
                 writeOrigin(origin);
             }
@@ -197,6 +216,27 @@ final class Output {
             caller = null;
             callee = null;
             first = false;
+        }
+
+        private void writeDeclarations() throws IOException {
+            delegate.write(",\"declarations\":[");
+            boolean comma = false;
+            for (var declaration : declarations) {
+                if (comma) delegate.write(',');
+                delegate.write('{');
+                writeField("kind", declaration.kind().optionName(), false);
+                writeField("symbol", declaration.symbol(), true);
+                if (declaration.startLine() > 0) {
+                    delegate.write(",\"range\":[");
+                    delegate.write(Integer.toString(declaration.startLine()));
+                    delegate.write(',');
+                    delegate.write(Integer.toString(declaration.endLine()));
+                    delegate.write(']');
+                }
+                delegate.write('}');
+                comma = true;
+            }
+            delegate.write(']');
         }
 
         private void writeOrigin(ResultOrigin value) throws IOException {
@@ -354,7 +394,7 @@ final class Output {
         }
     }
 
-    static final class CountingPrintWriter extends PrintWriter implements OriginOutput, SymbolOutput, SourceWarningOutput, CallOutput {
+    static final class CountingPrintWriter extends PrintWriter implements OriginOutput, SymbolOutput, SourceWarningOutput, CallOutput, DeclarationOutput {
         private final PrintWriter delegate;
         private final CountingWriter counter;
 
@@ -370,6 +410,11 @@ final class Output {
 
         long count() {
             return counter.count();
+        }
+
+        @Override
+        public void declarations(String unit, List<Declaration> declarations) {
+            if (delegate instanceof DeclarationOutput output) output.declarations(unit, declarations);
         }
 
         @Override
@@ -412,7 +457,7 @@ final class Output {
         }
     }
 
-    static final class InteractivePrintWriter extends PrintWriter implements OriginOutput, SymbolOutput, SourceWarningOutput, CallOutput {
+    static final class InteractivePrintWriter extends PrintWriter implements OriginOutput, SymbolOutput, SourceWarningOutput, CallOutput, DeclarationOutput {
         private final InteractiveWriter interactive;
         private final SourceWarnings warnings;
 
@@ -437,6 +482,11 @@ final class Output {
             super(interactive, true);
             this.interactive = interactive;
             this.warnings = warnings;
+        }
+
+        @Override
+        public void declarations(String unit, List<Declaration> declarations) {
+            if (interactive.delegate instanceof DeclarationOutput output) output.declarations(unit, declarations);
         }
 
         @Override

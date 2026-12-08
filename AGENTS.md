@@ -33,7 +33,7 @@ Jist is a symbol search and semantic relationship tool for Java compilation cont
   its fallback. A Java file on a directory source path supersedes matching ClassFiles so uncompiled
   project changes are visible. Archive source enriches the matching ClassFile instead. Both are
   anchored by the owning compilation unit.
-- `-s`/`--source none|body|signature|doc|definition|symbol|type|unit` selects source detail. `none`
+- `-c`/`--context none|body|signature|doc|definition|symbol|type|unit` selects source detail. `none`
   prints symbols without source text, `body` prints attached-source lines named by selected methods' ClassFile
   line-number tables, `signature` is the default literal source header, `doc` spans from associated
   Javadoc through the end of the signature (including intervening source lines), `definition` is
@@ -51,7 +51,7 @@ Jist is a symbol search and semantic relationship tool for Java compilation cont
 - If source output is unavailable, warn once per compilation unit on standard error and fall back to
   deterministic ClassFile presentation without claiming source line numbers. When a record's source
   is available, implicitly declared accessors, canonical constructors, and object methods use that
-  fallback without warning if no explicit declaration matches. `--source none` and symbol-only
+  fallback without warning if no explicit declaration matches. `--context none` and symbol-only
   listings do not warn.
 - Command-line preparation activates project compilation options from the nearest applicable
   `.java-tool-options/jist.args` file. No other project metadata discovery is performed.
@@ -70,8 +70,11 @@ UNIT(SourceFile.java:LINE): SOURCE_LINE
 ```
 
 With no source text, the right side is the enclosing symbol and available debug coordinates remain
-on the left. `--source definition|type|unit` widens usage matches; signature and doc source are not
-valid for a usage. Zero usages is a successful empty result. Method usage includes overriding declarations and
+on the left. `--kind` filters the declaration containing each usage, not the referenced target;
+repeat it to form a union. `--context signature` prints the containing declaration's header and
+`doc` includes its Javadoc; `definition|type|unit` widens usage matches. An annotation occurrence is
+an ordinary type usage, including references on parameters or within bodies. Zero usages is a
+successful empty result. Method usage includes overriding declarations and
 references resolved to overrides. Usage lookup scans ClassFiles first, then uses lexical filtering
 and javac attribution to supplement project source. When highlighting is active, confirmed attached
 archive source is attributed in memory as each confirmed source unit is discovered. Present module
@@ -110,7 +113,7 @@ JDK classes resolve from the selected system image. `<java.home>/lib/src.zip` is
   only javac-attributed source token ranges in usage results; never infer highlights by matching text.
   ClassFile-only usages without attributed ranges and declaration output are not highlighted.
   `--format json` emits a streaming versioned envelope whose results contain complete output rows
-  and structured origins without headings, color, or blank breaks. Listings expose undecorated `symbol` and `kind`; presentation rows expose the owning `unit`. `origin.classLocation` preserves the defining ClassFile separately from attached-source locations. Consumers must not parse rendered text to recover identities. The envelope ends with `exitCode`
+  and structured origins without headings, color, or blank breaks. Listings expose undecorated `symbol` and `kind`; presentation rows expose the owning `unit`. Declaration source expansions attach selected `declarations` metadata to their first source row, with `kind`, `symbol`, and an available `[startLine, endLine]` range, independently of the expanded source extent. That row also supplies `source.location`, the parsed file's `source.lineCount`, and the row's own source range. `origin.classLocation` preserves the defining ClassFile separately from attached-source locations. Consumers must not parse rendered text to recover identities. The envelope ends with `exitCode`
   and `diagnostics`; failed searches retain partial rows. Diagnostic kind `not_found` distinguishes
   absent targets from invalid queries and search failures (`error`), independently of the exit code.
   `--show-origin` expands compact archive and source locations to their full paths or URIs while retaining module qualification. `--no-line-number` removes source

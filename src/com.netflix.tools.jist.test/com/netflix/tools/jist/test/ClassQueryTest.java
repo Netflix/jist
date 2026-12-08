@@ -1762,14 +1762,25 @@ class ClassQueryTest {
     }
 
     @Test
-    void signatureScopeIncludesDeclarationAnnotations() {
-        var result = run("-s", "none", "java.lang.Thread.stop");
+    void signatureScopeIncludesDeclarationAnnotations(@TempDir Path directory) throws Exception {
+        var source = directory.resolve("Annotated.java");
+        Files.writeString(source, """
+                package com.example;
+                public class Annotated {
+                    @Deprecated(since = "test")
+                    public final void run() {}
+                }
+                """);
+        var classes = directory.resolve("classes");
+        assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
+                "-d", classes.toString(), source.toString()));
+
+        var result = run("--system", "none", "--class-path", classes.toString(),
+                "--context", "none", "com.example.Annotated.run");
 
         assertEquals(0, result.exitCode(), result.error());
-        assertTrue(result.output().contains("@Deprecated(since = \"1.2\""),
-                result.output());
-        assertTrue(result.output().contains("public final void stop()"),
-                result.output());
+        assertTrue(result.output().contains("@Deprecated(since = \"test\")"), result.output());
+        assertTrue(result.output().contains("public final void run()"), result.output());
     }
 
     @Test

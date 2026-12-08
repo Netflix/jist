@@ -402,6 +402,57 @@ class CallQueryTest {
     }
 
     @Test
+    void finalTargetCallersDoNotResolveUnrelatedOwners(@TempDir Path directory) throws Exception {
+        var missing = directory.resolve("Missing.java");
+        Files.writeString(missing, "package optional; public class Missing { public void touch() {} }\n");
+        var target = directory.resolve("FinalTarget.java");
+        Files.writeString(target, """
+                package example;
+                public final class FinalTarget extends Parent { public void touch() {} }
+                class Parent { public void inherited() {} }
+                """);
+        var caller = directory.resolve("PartialCaller.java");
+        Files.writeString(caller, """
+                package example;
+                public class PartialCaller {
+                    public void run(FinalTarget target, optional.Missing other) {
+                        other.touch();
+                        target.touch();
+                        target.inherited();
+                    }
+                    public void again(FinalTarget target) { target.touch(); }
+                }
+                """);
+        var classes = Files.createDirectories(directory.resolve("classes"));
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        try (var manager = compiler.getStandardFileManager(null, null, null)) {
+            assertTrue(compiler.getTask(null, manager, null, List.of("-g", "-d", classes.toString()), null,
+                    manager.getJavaFileObjects(missing, target, caller)).call());
+        }
+        Files.delete(classes.resolve("optional/Missing.class"));
+        for (var query : List.of("example.FinalTarget", "example.FinalTarget.touch")) {
+            var result = invoke(List.of(
+                    "--limit-modules", "java.base", "--exclude-system-modules",
+                    "--class-path", classes.toString(), "--callers", query));
+            assertSuccess(result);
+            assertEquals(2, result.output().lines().count(), result.output());
+            assertTrue(result.output().contains("example.PartialCaller(PartialCaller.java:5): "
+                    + "example.PartialCaller.run(example.FinalTarget,optional.Missing) -> example.FinalTarget.touch()"),
+                    result.output());
+            assertTrue(result.output().contains(
+                    "example.PartialCaller.again(example.FinalTarget) -> example.FinalTarget.touch()"), result.output());
+        }
+        var inherited = invoke(List.of(
+                "--limit-modules", "java.base", "--exclude-system-modules",
+                "--class-path", classes.toString(), "--callers", "example.FinalTarget.inherited"));
+        assertSuccess(inherited);
+        assertEquals(1, inherited.output().lines().count(), inherited.output());
+        assertTrue(inherited.output().contains(
+                "example.PartialCaller.run(example.FinalTarget,optional.Missing) -> example.Parent.inherited()"),
+                inherited.output());
+    }
+
+    @Test
     void unrelatedMissingOverloadTypesDoNotPreventCompiledCallSearch(@TempDir Path directory) throws Exception {
         var fixture = compileMissingOverload(directory);
         for (var sourcePath : List.of(directory.resolve("no-sources"), fixture.sources())) {

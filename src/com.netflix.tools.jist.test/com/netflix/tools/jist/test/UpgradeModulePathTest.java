@@ -25,6 +25,7 @@ import javax.tools.ToolProvider;
 import com.netflix.tools.jist.Jist;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -116,16 +117,16 @@ class UpgradeModulePathTest {
     }
 
     @Test
-    void compilationContextsDoNotEnforceRuntimeModuleHashes() throws Exception {
-        var sources = ROOT.resolve("hash-src");
-        var compiled = ROOT.resolve("hash-modules");
-        var jars = Files.createDirectories(ROOT.resolve("hashed"));
+    void compilationContextsDoNotEnforceRuntimeModuleHashes(@TempDir Path directory) throws Exception {
+        var sources = directory.resolve("hash-src");
+        var compiled = directory.resolve("hash-modules");
+        var jars = Files.createDirectories(directory.resolve("hashed"));
         write(sources.resolve("hash.base/module-info.java"), "module hash.base {}");
         write(sources.resolve("hash.application/module-info.java"), "module hash.application { requires hash.base; exports hash.api; }");
         write(sources.resolve("hash.application/hash/api/Original.java"), "package hash.api; public class Original {}");
         compile(sources, compiled, List.of("--module-source-path", sources.toString()));
-        var upgradedSources = ROOT.resolve("hash-upgrade-src");
-        var upgraded = ROOT.resolve("hash-upgrade");
+        var upgradedSources = directory.resolve("hash-upgrade-src");
+        var upgraded = directory.resolve("hash-upgrade");
         write(upgradedSources.resolve("hash.application/module-info.java"), "module hash.application { requires hash.base; exports hash.api; }");
         write(upgradedSources.resolve("hash.application/hash/api/Replacement.java"), "package hash.api; public class Replacement {}");
         compile(upgradedSources, upgraded, List.of("--module-path", compiled.toString(), "--module-source-path", upgradedSources.toString()));

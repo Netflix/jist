@@ -28,6 +28,7 @@ import java.util.stream.Stream;
 import javax.tools.ToolProvider;
 
 import com.netflix.tools.jist.Jist;
+import com.netflix.tools.json.Json;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -95,6 +96,23 @@ class SymbolSelectionTest {
                     public static class NestedSelection {
                         public String nestedWork() { return "nested"; }
                     }
+                }
+                """);
+        Files.writeString(SOURCES.resolve("sample/ConstructorSelection.java"), """
+                package sample;
+                public class ConstructorSelection {
+                    public ConstructorSelection() {}
+                    public ConstructorSelection(int value) {}
+                    public static class NestedConstructor {
+                        public NestedConstructor(String value) {}
+                    }
+                }
+                """);
+        Files.writeString(SOURCES.resolve("sample/NamedMethod.java"), """
+                package sample;
+                public class NamedMethod {
+                    public NamedMethod() {}
+                    public int NamedMethod() { return 42; }
                 }
                 """);
         Files.writeString(SOURCES.resolve("sample/SelectionChild.java"), """
@@ -195,6 +213,51 @@ class SymbolSelectionTest {
         var discovered = run(input, options, simple);
         assertEquals(0, discovered.status(), discovered.error());
         assertEquals(exact.output(), discovered.output());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"source", "attached", "compiled"})
+    void constructorLookupErrorsGiveAUsableTarget(String input) {
+        for (var owner : List.of("sample.ConstructorSelection", "sample.ConstructorSelection.NestedConstructor")) {
+            for (var name : List.of("<init>", owner.substring(owner.lastIndexOf('.') + 1))) {
+                for (var scope : List.of("none", "doc", "definition")) {
+                    for (boolean json : List.of(false, true)) {
+                        var options = new ArrayList<>(List.of("--visibility", "all", "--context", scope));
+                        if (json) options.addAll(List.of("--format", "json"));
+                        var target = owner + "." + name;
+                        var result = run(input, options, target);
+                        assertEquals(1, result.status(), target + "\n" + result.error());
+                        var message = "Symbol not found: " + target + "; select constructors with '" + owner + ".new'";
+                        assertEquals("Error: " + message + "\n", result.error());
+                        if (json) {
+                            var document = Json.parse(result.output());
+                            assertEquals(1, document.get("exitCode").asInt());
+                            assertTrue(document.get("results").asList().isEmpty(), result.output());
+                            var diagnostic = document.get("diagnostics").asList().getFirst();
+                            assertEquals("not_found", diagnostic.get("kind").asString());
+                            assertEquals(message, diagnostic.get("message").asString());
+                        } else {
+                            assertEquals("", result.output());
+                        }
+                    }
+                }
+            }
+            var constructors = run(input, List.of("-l", "--format", "json", "--context", "none", "--visibility", "all"), owner + ".new");
+            assertEquals(0, constructors.status(), constructors.error());
+            assertEquals("", constructors.error());
+            var rows = Json.parse(constructors.output()).get("results").asList();
+            assertEquals(owner.endsWith("NestedConstructor") ? 1 : 2, rows.size(), constructors.output());
+            assertTrue(rows.stream().allMatch(row -> row.get("symbol").asString().startsWith(owner + ".new(")), constructors.output());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"source", "attached", "compiled"})
+    void ordinaryMethodsMayHaveTheSameNameAsTheirType(String input) {
+        var result = run(input, List.of("--context", "none"), "sample.NamedMethod.NamedMethod");
+        assertEquals(0, result.status(), result.error());
+        assertEquals("", result.error());
+        assertTrue(result.output().contains("int NamedMethod()"), result.output());
     }
 
     @ParameterizedTest

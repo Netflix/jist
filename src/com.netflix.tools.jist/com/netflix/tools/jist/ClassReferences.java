@@ -16,9 +16,6 @@ package com.netflix.tools.jist;
 
 import module java.base;
 
-import java.lang.classfile.Annotation;
-import java.lang.classfile.AnnotationValue;
-import java.lang.classfile.AttributedElement;
 import java.lang.classfile.Attributes;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.ClassSignature;
@@ -28,7 +25,7 @@ import java.lang.classfile.constantpool.ClassEntry;
 import java.lang.classfile.constantpool.MethodTypeEntry;
 import java.lang.classfile.constantpool.NameAndTypeEntry;
 
-final class ClassReferences {
+final class ClassReferences implements AnnotationVisitor {
     private final Set<String> names = new LinkedHashSet<>();
 
     static Set<String> collect(List<ClassModel> models) {
@@ -49,24 +46,19 @@ final class ClassReferences {
                 default -> {}
             }
         }
-        metadata(model);
+        visitMetadata(model);
         model.findAttribute(Attributes.signature()).ifPresent(attribute -> classSignature(attribute.asClassSignature()));
         for (var field : model.fields()) {
             descriptor(field.fieldType().stringValue());
-            metadata(field);
+            visitMetadata(field);
             field.findAttribute(Attributes.signature()).ifPresent(attribute -> signature(attribute.asTypeSignature()));
         }
         for (var method : model.methods()) {
             descriptor(method.methodType().stringValue());
-            metadata(method);
+            visitMetadata(method);
             method.findAttribute(Attributes.signature()).ifPresent(attribute -> methodSignature(attribute.asMethodSignature()));
-            method.findAttribute(Attributes.runtimeVisibleParameterAnnotations()).ifPresent(attribute -> attribute.parameterAnnotations()
-                    .forEach(annotations -> annotations.forEach(this::annotation)));
-            method.findAttribute(Attributes.runtimeInvisibleParameterAnnotations()).ifPresent(attribute -> attribute.parameterAnnotations()
-                    .forEach(annotations -> annotations.forEach(this::annotation)));
-            method.findAttribute(Attributes.annotationDefault()).ifPresent(attribute -> annotationValue(attribute.defaultValue()));
             method.code().ifPresent(code -> {
-                metadata(code);
+                visitMetadata(code);
                 code.findAttribute(Attributes.localVariableTable()).ifPresent(attribute -> attribute.localVariables()
                         .forEach(variable -> descriptor(variable.type().stringValue())));
                 code.findAttribute(Attributes.localVariableTypeTable()).ifPresent(attribute -> attribute.localVariableTypes()
@@ -75,7 +67,7 @@ final class ClassReferences {
         }
         model.findAttribute(Attributes.record()).ifPresent(attribute -> attribute.components().forEach(component -> {
             descriptor(component.descriptor().stringValue());
-            metadata(component);
+            visitMetadata(component);
             component.findAttribute(Attributes.signature()).ifPresent(value -> signature(value.asTypeSignature()));
         }));
     }
@@ -121,25 +113,9 @@ final class ClassReferences {
         }
     }
 
-    private void metadata(AttributedElement element) {
-        element.findAttribute(Attributes.runtimeVisibleAnnotations()).ifPresent(attribute -> attribute.annotations().forEach(this::annotation));
-        element.findAttribute(Attributes.runtimeInvisibleAnnotations()).ifPresent(attribute -> attribute.annotations().forEach(this::annotation));
-        element.findAttribute(Attributes.runtimeVisibleTypeAnnotations()).ifPresent(attribute -> attribute.annotations().forEach(type -> annotation(type.annotation())));
-        element.findAttribute(Attributes.runtimeInvisibleTypeAnnotations()).ifPresent(attribute -> attribute.annotations().forEach(type -> annotation(type.annotation())));
-    }
-
-    private void annotation(Annotation annotation) {
-        descriptor(annotation.classSymbol().descriptorString());
-        annotation.elements().forEach(element -> annotationValue(element.value()));
-    }
-
-    private void annotationValue(AnnotationValue value) {
-        switch (value) {
-            case AnnotationValue.OfClass type -> descriptor(type.classSymbol().descriptorString());
-            case AnnotationValue.OfEnum enumeration -> descriptor(enumeration.classSymbol().descriptorString());
-            case AnnotationValue.OfAnnotation nested -> annotation(nested.annotation());
-            case AnnotationValue.OfArray array -> array.values().forEach(this::annotationValue);
-            default -> {}
-        }
+    @Override
+    public boolean visitType(ClassDesc type) {
+        descriptor(type.descriptorString());
+        return false;
     }
 }

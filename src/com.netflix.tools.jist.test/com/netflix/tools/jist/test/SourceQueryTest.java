@@ -18,6 +18,7 @@ import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 import com.netflix.tools.jist.Jist;
 import org.junit.jupiter.api.BeforeAll;
@@ -413,6 +414,18 @@ class SourceQueryTest {
 
         assertEquals(0, result.exitCode(), result.error());
         assertEquals("com.noinfo: package com.noinfo;\n", result.output());
+    }
+
+    @Test
+    void contextOptionsRenderTheSameSourceAsCompatibilityAliases() {
+        for (var scope : List.of("none", "body", "signature", "doc", "definition", "symbol", "type", "unit")) {
+            var expected = run("--source", scope, SOURCE + ".run");
+            assertEquals(0, expected.exitCode(), expected.error());
+            for (var name : List.of("--context", "-c", "-s")) {
+                assertEquals(expected, run(name, scope, SOURCE + ".run"), name + " " + scope);
+                assertEquals(expected, run(name + "=" + scope, SOURCE + ".run"), name + "=" + scope);
+            }
+        }
     }
 
     private static Result run(String... args) {

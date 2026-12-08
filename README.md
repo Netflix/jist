@@ -24,7 +24,7 @@ Capabilities include:
 
 Positional names are literal Java names, not regular expressions. A simple name matches that complete terminal name wherever it is visible. A qualified name selects that exact delimiter-bounded namespace and the symbols beneath it. For declaration discovery, `-e` / `--regexp` searches simple names with a Java regular expression. Expressions match anywhere in the name unless anchored with `^` or `$`; repeated expressions form a union. `-i` / `--ignore-case` makes declaration-name matching case-insensitive without changing the names or identities in the results. List mode also accepts `*` wildcards.
 
-Combine a positional name with `-e` to search declarations within that owner or namespace. Expressions match each declaration's own simple name, not its owner, parameter types, documentation, or source text. Constructors use the name `new`. Selection is independent of `-l`, source depth, and output format; widening `--source` expands the selected declarations rather than changing the name search. No matches produces a successful empty result for an expression search.
+Combine a positional name with `-e` to search declarations within that owner or namespace. Expressions match each declaration's own simple name, not its owner, parameter types, documentation, or source text. Constructors use the name `new`. Selection is independent of `-l`, source depth, and output format; widening `--context` expands the selected declarations rather than changing the name search. No matches produces a successful empty result for an expression search.
 
 Usage and relationship queries accept exact simple names and delimiter-bounded type or member suffixes, such as `String.repeat`. Referenced-type queries accept type suffixes, such as `Map.Entry`. Source descriptions accept those suffixes when no qualified prefix matches. Multiple matching subjects form a union. `-e` and `-i` select declarations, not semantic relationship targets. There is no fuzzy scoring, ranking, or typo correction.
 
@@ -84,6 +84,14 @@ Find semantic references to an exact type or member:
 jist --usages java.lang.Integer.MAX_VALUE
 ```
 
+Restrict usages to containing methods or constructors and show their declaration headers:
+
+```sh
+jist --usages --kind method --context signature java.lang.Deprecated
+```
+
+`--kind` filters the declarations containing references, not the referenced target. Repeat it to include multiple kinds; `type` includes all concrete type kinds. Annotation occurrences are ordinary type usages, alongside references in signatures, parameters, and bodies. `--context doc` adds the containing declaration's Javadoc. Without `--context`, usages retain their matching-line output.
+
 Find calls to methods matching a simple name or type/member suffix:
 
 ```sh
@@ -100,8 +108,10 @@ jist --callers String
 Show source documentation and the complete declaration:
 
 ```sh
-jist --source definition java.lang.String.length
+jist --context definition java.lang.String.length
 ```
+
+`--context` (`-c`) selects source-aware context rather than a fixed number of lines. `definition` includes the selected declaration's Javadoc and implementation, `type` expands to its outermost enclosing type, and `unit` includes the complete source file. For references and calls, context surrounds the matching reference or call site.
 
 Results include compact resolution origins by default. Named modules use `module@version/` qualification, with versions taken from resolved module descriptors, including the selected JDK system image. Class-path entries remain unnamed even when a JAR contains a module descriptor. Archive names identify containing binaries; attached source does not replace that defining location. For example:
 
@@ -119,7 +129,7 @@ Stream qualified, machine-readable results:
 jist --format json java.lang.String.length
 ```
 
-JSON output streams a version 1 envelope with `format: "jist"` and a `results` array. Each result contains `text` and available structured `origin` and `source` information. Symbol listings also contain undecorated `symbol` identities and declaration `kind`; source and ClassFile presentation rows contain the owning `unit`. Consumers should use these identities rather than parsing display text. `origin.classLocation` retains the defining ClassFile location separately from attached-source locations and ranges. The envelope ends with `exitCode` and `diagnostics`, for example:
+JSON output streams a version 1 envelope with `format: "jist"` and a `results` array. Each result contains `text` and available structured `origin` and `source` information. Symbol listings also contain undecorated `symbol` identities and declaration `kind`; source and ClassFile presentation rows contain the owning `unit` and unprefixed `content`. Call edges also expose their `caller` and `callee` identities independently of display text. Declaration source expansions attach a `declarations` array to the first source row for each selection, with each selected declaration's `kind`, `symbol`, and available `[startLine, endLine]` range. That first source row also includes the source location, total file line count, and the row's own range in `source`; declaration ranges remain separate from the returned source extent. Method symbols retain source parameter spellings when available. These identities do not change when type or unit context widens the returned source. Consumers should use these identities rather than parsing display text. `origin.classLocation` retains the defining ClassFile location separately from attached-source locations and ranges. The envelope ends with `exitCode` and `diagnostics`, for example:
 
 ```json
 {"format":"jist","version":1,"results":[],"exitCode":1,"diagnostics":[{"kind":"not_found","message":"Executable not found: example.Missing.run"}]}

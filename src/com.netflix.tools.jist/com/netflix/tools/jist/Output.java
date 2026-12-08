@@ -35,6 +35,12 @@ final class Output {
 
     record SourceRange(String location, int lineCount, int startLine, int endLine) {}
 
+    record Declaration(SymbolKind kind, String symbol, int startLine, int endLine) {}
+
+    interface DeclarationOutput {
+        void declarations(String unit, List<Declaration> declarations, int sourceLineCount);
+    }
+
     record SymbolLocation(String classLocation, String sourceLocation, String sourceFile) {
         static SymbolLocation of(String location, SourceRange source) {
             var sourceLocation = source != null ? source.location()
@@ -52,9 +58,15 @@ final class Output {
         void resultSymbol(SymbolKind kind, String name);
 
         void resultUnit(String unit);
+
+        void resultContent(String content);
     }
 
-    static final class JsonPrintWriter extends PrintWriter implements ResultOutput {
+    interface CallOutput {
+        void call(String caller, String callee);
+    }
+
+    static final class JsonPrintWriter extends PrintWriter implements ResultOutput, CallOutput, DeclarationOutput {
         private final JsonWriter json;
 
         JsonPrintWriter(PrintWriter delegate) {
@@ -87,6 +99,24 @@ final class Output {
             json.unit = unit;
         }
 
+        @Override
+        public void resultContent(String content) {
+            json.content = content;
+        }
+
+        @Override
+        public void call(String caller, String callee) {
+            json.caller = caller;
+            json.callee = callee;
+        }
+
+        @Override
+        public void declarations(String unit, List<Declaration> declarations, int sourceLineCount) {
+            json.declarationUnit = unit;
+            json.declarations = declarations;
+            json.sourceLineCount = sourceLineCount;
+        }
+
         void failure(int exitCode, String kind, String message) {
             json.exitCode = exitCode;
             json.diagnosticKind = kind;
@@ -112,6 +142,12 @@ final class Output {
         private String kind;
         private String symbol;
         private String unit;
+        private String content;
+        private String caller;
+        private String callee;
+        private String declarationUnit;
+        private int sourceLineCount;
+        private List<Declaration> declarations = List.of();
 
         JsonWriter(Writer delegate) {
             this.delegate = delegate;
@@ -144,6 +180,9 @@ final class Output {
                 kind = null;
                 symbol = null;
                 unit = null;
+                content = null;
+                caller = null;
+                callee = null;
                 return;
             }
             if (!first) {
@@ -154,6 +193,18 @@ final class Output {
             writeField("kind", kind, true);
             writeField("symbol", symbol, true);
             writeField("unit", unit, true);
+            writeField("content", content, true);
+            writeField("caller", caller, true);
+            writeField("callee", callee, true);
+            if (!declarations.isEmpty() && Objects.equals(unit, declarationUnit) && origin != null && origin.line() != null) {
+                writeDeclarations();
+                if (source == null && sourceLineCount > 0 && origin.location() != null) {
+                    source = new SourceRange(origin.location(), sourceLineCount, origin.line(), origin.line());
+                }
+                declarations = List.of();
+                declarationUnit = null;
+                sourceLineCount = 0;
+            }
             if (origin != null) {
                 writeOrigin(origin);
             }
@@ -167,7 +218,31 @@ final class Output {
             kind = null;
             symbol = null;
             unit = null;
+            content = null;
+            caller = null;
+            callee = null;
             first = false;
+        }
+
+        private void writeDeclarations() throws IOException {
+            delegate.write(",\"declarations\":[");
+            boolean comma = false;
+            for (var declaration : declarations) {
+                if (comma) delegate.write(',');
+                delegate.write('{');
+                writeField("kind", declaration.kind().optionName(), false);
+                writeField("symbol", declaration.symbol(), true);
+                if (declaration.startLine() > 0) {
+                    delegate.write(",\"range\":[");
+                    delegate.write(Integer.toString(declaration.startLine()));
+                    delegate.write(',');
+                    delegate.write(Integer.toString(declaration.endLine()));
+                    delegate.write(']');
+                }
+                delegate.write('}');
+                comma = true;
+            }
+            delegate.write(']');
         }
 
         private void writeOrigin(ResultOrigin value) throws IOException {
@@ -325,7 +400,7 @@ final class Output {
         }
     }
 
-    static final class CountingPrintWriter extends PrintWriter implements OriginOutput, SymbolOutput, SourceWarningOutput {
+    static final class CountingPrintWriter extends PrintWriter implements OriginOutput, SymbolOutput, SourceWarningOutput, CallOutput, DeclarationOutput {
         private final PrintWriter delegate;
         private final CountingWriter counter;
 
@@ -341,6 +416,16 @@ final class Output {
 
         long count() {
             return counter.count();
+        }
+
+        @Override
+        public void declarations(String unit, List<Declaration> declarations, int sourceLineCount) {
+            if (delegate instanceof DeclarationOutput output) output.declarations(unit, declarations, sourceLineCount);
+        }
+
+        @Override
+        public void call(String caller, String callee) {
+            if (delegate instanceof CallOutput output) output.call(caller, callee);
         }
 
         @Override
@@ -378,7 +463,7 @@ final class Output {
         }
     }
 
-    static final class InteractivePrintWriter extends PrintWriter implements OriginOutput, SymbolOutput, SourceWarningOutput {
+    static final class InteractivePrintWriter extends PrintWriter implements OriginOutput, SymbolOutput, SourceWarningOutput, CallOutput, DeclarationOutput {
         private final InteractiveWriter interactive;
         private final SourceWarnings warnings;
 
@@ -403,6 +488,11 @@ final class Output {
             super(interactive, true);
             this.interactive = interactive;
             this.warnings = warnings;
+        }
+
+        @Override
+        public void declarations(String unit, List<Declaration> declarations, int sourceLineCount) {
+            if (interactive.delegate instanceof DeclarationOutput output) output.declarations(unit, declarations, sourceLineCount);
         }
 
         @Override
@@ -436,6 +526,11 @@ final class Output {
         @Override
         public void sourceUnavailable(String unit) {
             warnings.unavailable(unit);
+        }
+
+        @Override
+        public void call(String caller, String callee) {
+            if (interactive.delegate instanceof CallOutput output) output.call(caller, callee);
         }
 
         void sourceHighlights(String unit, String sourceFile, int line,
@@ -535,16 +630,17 @@ final class Output {
         }
 
         private void writeLine(String text) throws IOException {
-            int close = text.lastIndexOf("): ");
-            int open = close >= 0 ? text.lastIndexOf('(', close) : -1;
-            int lineSeparator = close >= 0 ? text.lastIndexOf(':', close) : -1;
-            if (open > 0 && lineSeparator > open && decimal(text, lineSeparator + 1, close)) {
-                var unit = text.substring(0, open);
-                var sourceFile = text.substring(open + 1, lineSeparator);
-                var lineNumber = text.substring(lineSeparator + 1, close);
-                var sourceText = text.substring(close + 3);
-                writeSourceRow(unit, sourceFile, lineNumber, sourceText);
-                return;
+            for (int close = text.indexOf("): "); close >= 0; close = text.indexOf("): ", close + 3)) {
+                int open = text.lastIndexOf('(', close);
+                int lineSeparator = text.lastIndexOf(':', close);
+                if (open > 0 && lineSeparator > open && decimal(text, lineSeparator + 1, close)) {
+                    var unit = text.substring(0, open);
+                    var sourceFile = text.substring(open + 1, lineSeparator);
+                    var lineNumber = text.substring(lineSeparator + 1, close);
+                    var sourceText = text.substring(close + 3);
+                    writeSourceRow(unit, sourceFile, lineNumber, sourceText);
+                    return;
+                }
             }
 
             int separator = text.indexOf(": ");
@@ -572,7 +668,10 @@ final class Output {
             var classLocation = classOrigins.getOrDefault(unit, origin);
             int numericLine = Integer.parseInt(lineNumber);
             var resolved = resultOrigin(origin, sourceFile, numericLine, classLocation);
-            if (delegate instanceof ResultOutput output) output.resultUnit(unit);
+            if (delegate instanceof ResultOutput output) {
+                output.resultUnit(unit);
+                output.resultContent(sourceText);
+            }
             var displayedUnit = qualify(unit, resolved);
             var path = showOrigin && origin != null
                     ? origin
@@ -638,7 +737,10 @@ final class Output {
         private void writeDeclarationRow(String unit, String declaration) throws IOException {
             var origin = classOrigins.get(unit);
             var resolved = resultOrigin(origin, null, null);
-            if (delegate instanceof ResultOutput output) output.resultUnit(unit);
+            if (delegate instanceof ResultOutput output) {
+                output.resultUnit(unit);
+                output.resultContent(declaration);
+            }
             var group = origin != null ? unit + "(" + origin + ")" : unit;
             var displayedGroup = reference(unit, resolved);
             if (heading) {

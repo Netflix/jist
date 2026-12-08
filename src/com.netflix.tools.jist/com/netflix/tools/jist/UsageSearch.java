@@ -95,7 +95,7 @@ final class UsageSearch {
             throw ToolException.notFound("Symbol not found: " + opts.target());
         }
         var target = resolveUsageTarget(selections, opts);
-        var usageOutput = new UsageOutput(out, err, opts.source());
+        var usageOutput = new UsageOutput(out, err, opts);
         scanCompiledUsages(opts, target, usageOutput);
         var visited = new HashSet<Path>();
         for (var sourceRoot : environment.sourceRoots()) {
@@ -149,6 +149,7 @@ final class UsageSearch {
             return;
         }
         var enclosingClass = displayClassName(model);
+        var classKind = SymbolKind.classKind(model);
         var lexicalEnclosing = compiledLexicalEnclosingTarget(model);
         UsageLocation usageLocation = null;
         boolean classMetadataMatches = model.superclass().isPresent() && target.matchesBytecodeType(model.superclass()
@@ -162,28 +163,33 @@ final class UsageSearch {
                 }
             }
         }
-        classMetadataMatches |= signatureMatches(target, model);
-        if (classMetadataMatches) {
+        classMetadataMatches |= signatureMatches(target, model) || target.visitMetadata(model);
+        if (classMetadataMatches && out.includes(classKind)) {
             usageLocation = compiledUsageLocation(model, location, sources);
-            out.print(enclosingClass, usageLocation, -1, DeclarationHint.CLASS);
+            out.print(enclosingClass, usageLocation, -1, classKind, enclosingClass);
         }
         for (var field : model.fields()) {
-            if (!target.matchesBytecodeDescriptor(field.fieldType()
-                    .stringValue())
-                    && !signatureMatches(target, field)) {
+            if (!out.includes(SymbolKind.FIELD)
+                    || !target.matchesBytecodeDescriptor(field.fieldType().stringValue())
+                            && !signatureMatches(target, field) && !target.visitMetadata(field)) {
                 continue;
             }
             if (usageLocation == null) {
                 usageLocation = compiledUsageLocation(model, location, sources);
             }
             out.print(enclosingClass + "." + field.fieldName().stringValue(),
-                    usageLocation, -1, DeclarationHint.FIELD);
+                    usageLocation, -1, SymbolKind.FIELD, enclosingClass + "#" + field.fieldName().stringValue());
         }
+        var ordinals = out.declarationContext() ? new HashMap<String, Integer>() : null;
         for (var method : model.methods()) {
             var methodName = method.methodName().stringValue();
             if (method.flags().has(AccessFlag.BRIDGE) || method.flags().has(AccessFlag.SYNTHETIC) && !methodName.startsWith("lambda$")) {
                 continue;
             }
+            var declarationKey = ordinals != null
+                    ? SourceModel.attributionKey(enclosingClass, methodName, ordinals.merge(methodName, 1, Integer::sum) - 1)
+                    : null;
+            var kind = ConstantDescs.CLASS_INIT_NAME.equals(methodName) ? classKind : SymbolKind.METHOD;
             var code = method.findAttribute(Attributes.code()).orElse(null);
             if (target.matchesBytecodeOverride(model, method)) {
                 if (usageLocation == null) {
@@ -191,13 +197,14 @@ final class UsageSearch {
                 }
                 var line = code != null ? lineNumber(code, 0) : -1;
                 out.print(compiledEnclosingTarget(enclosingClass, method.methodName().stringValue()), usageLocation,
-                        line, DeclarationHint.METHOD);
+                        line, kind, declarationKey);
             }
             boolean generatedEnumMetadata = model.flags().has(AccessFlag.ENUM) && (methodName.equals("valueOf") || ConstantDescs.INIT_NAME.equals(methodName));
             boolean methodMetadataMatches = !generatedEnumMetadata
                     && (target.matchesBytecodeDescriptor(method.methodType()
                             .stringValue())
-                            || signatureMatches(target, method) || exceptionsMatch(target, method));
+                            || signatureMatches(target, method) || exceptionsMatch(target, method)
+                            || target.visitMetadata(method));
             if (methodMetadataMatches) {
                 if (usageLocation == null) {
                     usageLocation = compiledUsageLocation(model, location, sources);
@@ -205,7 +212,7 @@ final class UsageSearch {
                 var enclosingTarget = lexicalEnclosing != null ? lexicalEnclosing : compiledEnclosingTarget(enclosingClass, method.methodName()
                         .stringValue());
                 var line = code != null ? lineNumber(code, 0) : -1;
-                out.print(enclosingTarget, usageLocation, line, DeclarationHint.METHOD);
+                out.print(enclosingTarget, usageLocation, line, kind, declarationKey);
             }
             if (code == null) {
                 continue;
@@ -222,7 +229,7 @@ final class UsageSearch {
                         usageLocation = compiledUsageLocation(model, location, sources);
                     }
                     var line = lineNumber(code, bci);
-                    out.print(enclosingTarget, usageLocation, line, DeclarationHint.METHOD);
+                    out.print(enclosingTarget, usageLocation, line, kind);
                 }
                 bci += instruction.sizeInBytes();
             }
@@ -753,7 +760,27 @@ final class UsageSearch {
             List<String> descriptorNeedles,
             List<String> genericSignatureNeedles,
             List<byte[]> memberNeedles,
-            boolean constructorTarget) {
+            boolean constructorTarget) implements AnnotationVisitor {
+        @Override
+        public boolean visitType(ClassDesc type) {
+            return matchesBytecodeDescriptor(type.descriptorString());
+        }
+
+        @Override
+        public boolean visitField(ClassDesc owner, String name) {
+            if (bytecodeFields.isEmpty()) return false;
+            var descriptor = owner.descriptorString();
+            return matchesBytecodeField(descriptor.substring(1, descriptor.length() - 1), name, descriptor);
+        }
+
+        @Override
+        public boolean visitMethod(ClassDesc owner, String name) {
+            if (bytecodeMethods.isEmpty()) return false;
+            var descriptor = owner.descriptorString();
+            var internalName = descriptor.substring(1, descriptor.length() - 1);
+            return bytecodeMethods.stream().anyMatch(method -> method.owner().equals(internalName) && method.name().equals(name));
+        }
+
         boolean matchesDirectly(Element element) {
             var key = usageKey(element);
             return key != null && keys.contains(key);
@@ -956,13 +983,6 @@ final class UsageSearch {
     private record UsageLocation(String unitName, String sourceFileName, String classLocation,
             SourceUnit source) {}
 
-    private enum DeclarationHint {
-        UNKNOWN,
-        CLASS,
-        FIELD,
-        METHOD
-    }
-
     @FunctionalInterface
     private interface SourceUnitAttributor {
         void attribute(UsageLocation location);
@@ -972,16 +992,27 @@ final class UsageSearch {
         private final PrintWriter out;
         private final PrintWriter err;
         private final SourceScope sourceScope;
+        private final Set<SymbolKind> kinds;
         private final Map<String, SourceUnitView> sourceViews = new HashMap<>();
         private final Set<UsageOutputKey> emitted = new HashSet<>();
         private final Map<SourceUnitLine, List<SourceHighlight>> highlights = new HashMap<>();
         private final Set<String> attributedSources = new HashSet<>();
         private SourceUnitAttributor sourceAttributor;
 
-        UsageOutput(PrintWriter out, PrintWriter err, SourceScope sourceScope) {
+        UsageOutput(PrintWriter out, PrintWriter err, Options options) {
             this.out = out;
             this.err = err;
-            this.sourceScope = sourceScope;
+            this.sourceScope = options.source();
+            this.kinds = options.kinds();
+        }
+
+        boolean includes(SymbolKind kind) {
+            return kinds.isEmpty() || kinds.contains(kind) || kind.isType() && kinds.contains(SymbolKind.TYPE);
+        }
+
+        boolean declarationContext() {
+            return sourceScope == SourceScope.SIGNATURE || sourceScope == SourceScope.DOC
+                    || sourceScope == SourceScope.DEFINITION;
         }
 
         void register(UsageLocation location, Collection<SourceHighlight> matches) {
@@ -1001,12 +1032,14 @@ final class UsageSearch {
                     : null;
         }
 
-        void print(String enclosingTarget, UsageLocation location, int line) {
-            print(enclosingTarget, location, line, DeclarationHint.UNKNOWN);
+        void print(String enclosingTarget, UsageLocation location, int line, SymbolKind kind) {
+            print(enclosingTarget, location, line, kind, null);
         }
 
-        void print(String enclosingTarget, UsageLocation location, int line,
-                   DeclarationHint declarationHint) {
+        void print(String enclosingTarget, UsageLocation location, int line, SymbolKind kind, String declarationKey) {
+            if (!includes(kind) && (line <= 0 || location.source() == null || !location.source().javaSource())) {
+                return;
+            }
             if (out instanceof OriginOutput output) {
                 output.classOrigin(location.unitName(), location.classLocation());
             }
@@ -1019,7 +1052,20 @@ final class UsageSearch {
                 sourceAttributor.attribute(location);
             }
             var view = sourceView(location);
-            var effectiveLine = line > 0 ? line : declarationLine(view, enclosingTarget, declarationHint);
+            var attribution = view != null && declarationKey != null ? view.attribution().get(declarationKey) : null;
+            if (view != null && declarationKey == null && line > 0 && location.classLocation() != null && !kinds.isEmpty()) {
+                var containing = containingDeclaration(view.attribution(), line);
+                if (containing != null) {
+                    kind = view.kinds().get(containing.getKey());
+                    enclosingTarget = attributionSymbol(containing.getKey());
+                    attribution = containing.getValue();
+                }
+            }
+            if (!includes(kind)) {
+                return;
+            }
+            var effectiveLine = line > 0 ? line : attribution != null ? attribution.signature().startLine()
+                    : declarationLine(view, enclosingTarget, kind);
             if (sourceScope == null || view == null) {
                 if (view == null) {
                     warnSourceUnavailable(out, location.unitName());
@@ -1028,22 +1074,26 @@ final class UsageSearch {
                 return;
             }
             switch (sourceScope) {
-                case NONE, SIGNATURE, DOC, SYMBOL ->
-                        throw new AssertionError("invalid usage source scope was not rejected");
+                case NONE, SYMBOL -> throw new AssertionError("invalid usage source scope was not rejected");
                 case BODY -> printUsageLine(enclosingTarget, location, view, effectiveLine);
-                case DEFINITION -> {
-                    var attribution = definitionAttribution(view.attribution(), enclosingTarget, effectiveLine);
-                    printSpan(location, view, attribution.declaration());
-                    if (!attribution.declaration().present()) {
+                case SIGNATURE, DOC, DEFINITION -> {
+                    var selected = attribution != null ? attribution
+                            : definitionAttribution(view.attribution(), enclosingTarget, effectiveLine);
+                    var span = sourceScope == SourceScope.DEFINITION ? selected.declaration() : selected.signature();
+                    if (sourceScope == SourceScope.DOC) {
+                        span = SourceSpan.covering(selected.documentation(), span);
+                    }
+                    printSpan(location, view, span);
+                    if (!span.present()) {
                         warnSourceUnavailable(out, location.unitName());
                         printUsageLine(enclosingTarget, location, view, effectiveLine);
                     }
                 }
                 case TYPE -> {
-                    var attribution = enclosingTopLevelTypeAttribution(view.attribution(), enclosingTarget);
-                    printSpan(location, view, attribution.documentation());
-                    printSpan(location, view, attribution.declaration());
-                    if (!attribution.declaration().present()) {
+                    var selected = enclosingTopLevelTypeAttribution(view.attribution(), enclosingTarget);
+                    printSpan(location, view, selected.documentation());
+                    printSpan(location, view, selected.declaration());
+                    if (!selected.declaration().present()) {
                         warnSourceUnavailable(out, location.unitName());
                         printUsageLine(enclosingTarget, location, view, effectiveLine);
                     }
@@ -1119,29 +1169,27 @@ final class UsageSearch {
                     ignored -> {
                         var model = SourceModel.parse(location.source().bytes());
                         if (!location.source().javaSource()) {
-                            return new SourceUnitView(model, Map.of());
+                            return new SourceUnitView(model, Map.of(), Map.of());
                         }
-                        if (sourceScope == null || sourceScope == SourceScope.UNIT) {
-                            return new SourceUnitView(model, Map.of());
+                        if ((sourceScope == null || sourceScope == SourceScope.UNIT)
+                                && (kinds.isEmpty() || location.classLocation() == null)) {
+                            return new SourceUnitView(model, Map.of(), Map.of());
                         }
                         try {
-                            var structure = model.structure(location.sourceFileName(), Visibility.ALL, sourceScope == SourceScope.TYPE);
-                            return new SourceUnitView(model, structure.attribution());
+                            var structure = model.structure(location.sourceFileName(), Visibility.ALL,
+                                    sourceScope == SourceScope.TYPE || sourceScope == SourceScope.DOC);
+                            return new SourceUnitView(model, structure.attribution(), structure.kinds());
                         } catch (UncheckedIOException e) {
                             err.println("Error: Cannot parse usage source " + location.source().origin() + ": " + e.getMessage());
-                            return new SourceUnitView(model, Map.of());
+                            return new SourceUnitView(model, Map.of(), Map.of());
                         }
                     });
         }
 
         private static Attribution definitionAttribution(Map<String, Attribution> attribution, String enclosingTarget, int line) {
-            if (line > 0) {
-                var containing = attribution.values().stream()
-                        .filter(candidate -> candidate.declaration().startLine() <= line && line <= candidate.declaration().endLine())
-                        .min(Comparator.comparingInt(candidate -> candidate.declaration().endLine() - candidate.declaration().startLine()));
-                if (containing.isPresent()) {
-                    return containing.get();
-                }
+            var containing = containingDeclaration(attribution, line);
+            if (containing != null) {
+                return containing.getValue();
             }
             Attribution first = null;
             for (var entry : attribution.entrySet()) {
@@ -1153,6 +1201,16 @@ final class UsageSearch {
                 }
             }
             return first != null ? first : Attribution.EMPTY;
+        }
+
+        private static Map.Entry<String, Attribution> containingDeclaration(Map<String, Attribution> attribution, int line) {
+            return attribution.entrySet().stream()
+                    .filter(entry -> entry.getValue().declaration().present()
+                            && entry.getValue().declaration().startLine() <= line
+                            && line <= entry.getValue().declaration().endLine())
+                    .min(Comparator.comparingInt(entry -> entry.getValue().declaration().endLine()
+                            - entry.getValue().declaration().startLine()))
+                    .orElse(null);
         }
 
         private static String attributionSymbol(String key) {
@@ -1170,16 +1228,16 @@ final class UsageSearch {
                     + (member.equals("<init>") ? "new" : member);
         }
 
-        private int declarationLine(SourceUnitView view, String enclosingTarget, DeclarationHint declarationHint) {
+        private int declarationLine(SourceUnitView view, String enclosingTarget, SymbolKind kind) {
             if (view == null) {
                 return -1;
             }
             var model = view.model();
-            int separator = declarationHint == DeclarationHint.CLASS ? -1 : enclosingTarget.lastIndexOf('.');
+            int separator = kind.isType() ? -1 : enclosingTarget.lastIndexOf('.');
             var owner = separator >= 0 ? enclosingTarget.substring(0, separator) : enclosingTarget;
             var member = separator >= 0 ? enclosingTarget.substring(separator + 1) : null;
             var ownerDeclaration = ownerDeclaration(model, owner.substring(owner.lastIndexOf('.') + 1));
-            if (member == null || member.equals("new") || declarationHint == DeclarationHint.CLASS) {
+            if (member == null || member.equals("new")) {
                 return ownerDeclaration.line();
             }
 
@@ -1197,10 +1255,10 @@ final class UsageSearch {
             for (int i = 0; i < model.contentLineCount(); i++) {
                 var line = model.line(i + 1);
                 if (i > ownerDeclaration.line() - 1 && depth == ownerDeclaration.bodyDepth() && !nonCodeLine(line)) {
-                    if ((declarationHint == DeclarationHint.FIELD || declarationHint == DeclarationHint.UNKNOWN) && field.matcher(line).find()) {
+                    if (kind == SymbolKind.FIELD && field.matcher(line).find()) {
                         return i + 1;
                     }
-                    if ((declarationHint == DeclarationHint.METHOD || declarationHint == DeclarationHint.UNKNOWN) && method.matcher(line).find()) {
+                    if (kind == SymbolKind.METHOD && method.matcher(line).find()) {
                         return i + 1;
                     }
                 }
@@ -1255,7 +1313,8 @@ final class UsageSearch {
                     || stripped.startsWith("package ");
         }
 
-        private record SourceUnitView(SourceModel model, Map<String, Attribution> attribution) {}
+        private record SourceUnitView(SourceModel model, Map<String, Attribution> attribution,
+                Map<String, SymbolKind> kinds) {}
 
         private record UsageOutputKey(String origin, int line, String enclosingTarget) {}
 
@@ -1343,7 +1402,7 @@ final class UsageSearch {
                     && element instanceof ExecutableElement method
                     && method.getEnclosingElement() instanceof TypeElement owner
                     && isReusable(owner)) {
-                report(tree, owner.getQualifiedName() + "." + method.getSimpleName());
+                report(tree, new EnclosingDeclaration(owner.getQualifiedName() + "." + method.getSimpleName(), SymbolKind.METHOD));
             }
             return super.visitMethod(tree, unused);
         }
@@ -1361,7 +1420,10 @@ final class UsageSearch {
             report(tree, enclosing);
         }
 
-        private void report(Tree tree, String enclosing) {
+        private void report(Tree tree, EnclosingDeclaration enclosing) {
+            if (!out.includes(enclosing.kind())) {
+                return;
+            }
             var position = trees.getSourcePositions().getStartPosition(unit, tree);
             if (position < 0) {
                 return;
@@ -1378,7 +1440,7 @@ final class UsageSearch {
                             .map(PendingUsage::highlight)
                             .filter(Objects::nonNull)
                             .toList());
-            pending.forEach(usage -> out.print(usage.enclosing(), location, usage.line()));
+            pending.forEach(usage -> out.print(usage.enclosing().symbol(), location, usage.line(), usage.enclosing().kind()));
         }
 
         private SourceHighlight sourceHighlight(Tree tree) {
@@ -1475,7 +1537,7 @@ final class UsageSearch {
                     && (offset + value.length() == source.length || !Character.isJavaIdentifierPart(source[offset + value.length()]));
         }
 
-        private String enclosingTarget(TreePath occurrence) {
+        private EnclosingDeclaration enclosingTarget(TreePath occurrence) {
             for (var path = occurrence.getParentPath();
                  path != null;
                  path = path.getParentPath()) {
@@ -1483,19 +1545,19 @@ final class UsageSearch {
                     var element = trees.getElement(path);
                     if (element instanceof ExecutableElement executable && reusableOwner(executable.getEnclosingElement()) instanceof TypeElement owner) {
                         var name = executable.getKind() == ElementKind.CONSTRUCTOR ? "new" : executable.getSimpleName().toString();
-                        return owner.getQualifiedName() + "." + name;
+                        return new EnclosingDeclaration(owner.getQualifiedName() + "." + name, SymbolKind.METHOD);
                     }
                 }
                 if (path.getLeaf() instanceof VariableTree variable && path.getParentPath() != null && path.getParentPath().getLeaf() instanceof ClassTree) {
                     var element = trees.getElement(path);
                     if (element instanceof VariableElement field && reusableOwner(field.getEnclosingElement()) instanceof TypeElement owner) {
-                        return owner.getQualifiedName() + "." + variable.getName();
+                        return new EnclosingDeclaration(owner.getQualifiedName() + "." + variable.getName(), SymbolKind.FIELD);
                     }
                 }
                 if (path.getLeaf() instanceof ClassTree) {
                     var element = trees.getElement(path);
                     if (element instanceof TypeElement type && isReusable(type)) {
-                        return type.getQualifiedName().toString();
+                        return new EnclosingDeclaration(type.getQualifiedName().toString(), SymbolKind.classKind((ClassTree) path.getLeaf()));
                     }
                 }
             }
@@ -1512,6 +1574,8 @@ final class UsageSearch {
             return type.getNestingKind() == NestingKind.TOP_LEVEL || type.getNestingKind() == NestingKind.MEMBER;
         }
 
-        private record PendingUsage(String enclosing, int line, SourceHighlight highlight) {}
+        private record EnclosingDeclaration(String symbol, SymbolKind kind) {}
+
+        private record PendingUsage(EnclosingDeclaration enclosing, int line, SourceHighlight highlight) {}
     }
 }

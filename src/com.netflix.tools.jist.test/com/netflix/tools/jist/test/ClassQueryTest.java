@@ -1762,24 +1762,25 @@ class ClassQueryTest {
     }
 
     @Test
-    void signatureScopeIncludesDeclarationAnnotations(@TempDir Path directory) throws IOException {
-        var source = directory.resolve("AnnotatedApi.java");
+    void signatureScopeIncludesDeclarationAnnotations(@TempDir Path directory) throws Exception {
+        var source = directory.resolve("Annotated.java");
         Files.writeString(source, """
-                package example;
-                public class AnnotatedApi {
-                    @Deprecated(since = "1.2", forRemoval = true)
-                    public final void legacy() {}
+                package com.example;
+                public class Annotated {
+                    @Deprecated(since = "test")
+                    public final void run() {}
                 }
                 """);
+        var classes = directory.resolve("classes");
         assertEquals(0, ToolProvider.getSystemJavaCompiler().run(null, null, null,
-                "-d", directory.toString(), source.toString()));
-        var result = run("--system", "none", "--class-path", directory.toString(), "-s", "none", "example.AnnotatedApi.legacy");
+                "-d", classes.toString(), source.toString()));
+
+        var result = run("--system", "none", "--class-path", classes.toString(),
+                "--context", "none", "com.example.Annotated.run");
 
         assertEquals(0, result.exitCode(), result.error());
-        assertTrue(result.output().contains("@Deprecated(since = \"1.2\""),
-                result.output());
-        assertTrue(result.output().contains("public final void legacy()"),
-                result.output());
+        assertTrue(result.output().contains("@Deprecated(since = \"test\")"), result.output());
+        assertTrue(result.output().contains("public final void run()"), result.output());
     }
 
     @Test

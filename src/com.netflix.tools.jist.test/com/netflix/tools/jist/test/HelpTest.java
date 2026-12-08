@@ -340,6 +340,7 @@ class HelpTest {
                   --exclude-path <path>                   Exclude input paths from searches, not resolution
                                                             (path-separator-delimited, as with --class-path)
                   -k, --kind <kind>                       Include symbols of this kind; repeatable
+                                                            for --usages, filter containing declarations
                                                             module, package, type, class, interface,
                                                             enum, record, annotation, method, or field
 

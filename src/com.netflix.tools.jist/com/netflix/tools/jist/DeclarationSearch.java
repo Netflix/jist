@@ -1900,7 +1900,7 @@ final class DeclarationSearch {
                         var declaration = match.attribution().declaration();
                         return new Output.Declaration(match.kind(), listedNames.getOrDefault(match.key(), match.listedName()),
                                 declaration.startLine(), declaration.endLine());
-                    }).toList());
+                    }).toList(), model == null ? 0 : model.contentLineCount());
         }
         if (opts.source() == SourceScope.NONE && source.classes().isEmpty()) {
             printSourceDeclarations(Path.of(source.sourceLocation()), opts, out,

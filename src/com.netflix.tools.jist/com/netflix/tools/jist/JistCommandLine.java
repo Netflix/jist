@@ -58,7 +58,7 @@ final class JistCommandLine {
             .argument("KIND")
             .choices("module", "package", "type", "class", "interface", "enum",
                     "record", "annotation", "method", "field")
-            .description("Include symbols of this kind")
+            .description("Include symbols of this kind; for --usages, filter containing declarations")
             .build();
     private final ToolOption expression = option("--regexp", "EXPRESSION", "Search declaration names with a regular expression; repeatable", "-e");
     private final ToolOption ignoreCase = flag("--ignore-case", "Ignore case when matching declaration names", "-i");

@@ -70,8 +70,11 @@ UNIT(SourceFile.java:LINE): SOURCE_LINE
 ```
 
 With no source text, the right side is the enclosing symbol and available debug coordinates remain
-on the left. `--context definition|type|unit` widens usage matches; signature and doc source are not
-valid for a usage. Zero usages is a successful empty result. Method usage includes overriding declarations and
+on the left. `--kind` filters the declaration containing each usage, not the referenced target;
+repeat it to form a union. `--context signature` prints the containing declaration's header and
+`doc` includes its Javadoc; `definition|type|unit` widens usage matches. An annotation occurrence is
+an ordinary type usage, including references on parameters or within bodies. Zero usages is a
+successful empty result. Method usage includes overriding declarations and
 references resolved to overrides. Usage lookup scans ClassFiles first, then uses lexical filtering
 and javac attribution to supplement project source. When highlighting is active, confirmed attached
 archive source is attributed in memory as each confirmed source unit is discovered. Present module
@@ -110,7 +113,7 @@ JDK classes resolve from the selected system image. `<java.home>/lib/src.zip` is
   only javac-attributed source token ranges in usage results; never infer highlights by matching text.
   ClassFile-only usages without attributed ranges and declaration output are not highlighted.
   `--format json` emits a streaming versioned envelope whose results contain complete output rows
-  and structured origins without headings, color, or blank breaks. Listings expose undecorated `symbol` and `kind`; presentation rows expose the owning `unit`. Declaration source expansions attach selected `declarations` metadata to their first source row, with `kind`, `symbol`, and an available `[startLine, endLine]` range, independently of the expanded source extent. `origin.classLocation` preserves the defining ClassFile separately from attached-source locations. Consumers must not parse rendered text to recover identities. The envelope ends with `exitCode`
+  and structured origins without headings, color, or blank breaks. Listings expose undecorated `symbol` and `kind`; presentation rows expose the owning `unit`. Declaration source expansions attach selected `declarations` metadata to their first source row, with `kind`, `symbol`, and an available `[startLine, endLine]` range, independently of the expanded source extent. That row also supplies `source.location`, the parsed file's `source.lineCount`, and the row's own source range. `origin.classLocation` preserves the defining ClassFile separately from attached-source locations. Consumers must not parse rendered text to recover identities. The envelope ends with `exitCode`
   and `diagnostics`; failed searches retain partial rows. Diagnostic kind `not_found` distinguishes
   absent targets from invalid queries and search failures (`error`), independently of the exit code.
   `--show-origin` expands compact archive and source locations to their full paths or URIs while retaining module qualification. `--no-line-number` removes source

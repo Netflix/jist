@@ -670,27 +670,15 @@ class UsageQueryTest {
     }
 
     @Test
-    void usagesRejectsSourceSignatureOutput() {
-        var signature = run("--usages", "--source", "signature", "--class-path", CLASSES.toString(),
-                "com.example.Target.run");
-        var documentation = run("--usages", "--source", "doc", "--class-path", CLASSES.toString(),
-                "com.example.Target.run");
-
-        assertEquals(1, signature.exitCode());
-        assertTrue(signature.error().contains("--usages accepts --context body, definition, type, or unit"),
-                signature.error());
-        assertEquals(1, documentation.exitCode());
-        assertTrue(documentation.error().contains("--usages accepts --context body, definition, type, or unit"),
-                documentation.error());
-    }
-
-    @Test
-    void usagesRejectsSymbolKindFilters() {
-        var result = run("--usages", "--kind", "method", "Target.run");
-
-        assertEquals(1, result.exitCode());
-        assertTrue(result.error().contains("--usages and --kind are mutually exclusive"),
-                result.error());
+    void signatureAndDocumentationDescribeMethodsContainingOrdinaryUsages() {
+        for (var scope : List.of("signature", "doc")) {
+            var result = run("--usages", "--context", scope, "--kind", "method", "--class-path", CLASSES.toString(),
+                    "--source-path", SOURCE_ROOT.toString(), "com.example.Target.run");
+            assertEquals(0, result.exitCode(), result.error());
+            assertTrue(result.output().contains("void call(Target target) {"), result.output());
+            assertEquals(scope.equals("doc"), result.output().contains("/** Calls the target. */"), result.output());
+            assertFalse(result.output().contains("target.run(1);"), result.output());
+        }
     }
 
     private static int lineContaining(Path source, String text) throws Exception {

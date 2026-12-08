@@ -38,7 +38,7 @@ final class Output {
     record Declaration(SymbolKind kind, String symbol, int startLine, int endLine) {}
 
     interface DeclarationOutput {
-        void declarations(String unit, List<Declaration> declarations);
+        void declarations(String unit, List<Declaration> declarations, int sourceLineCount);
     }
 
     record SymbolLocation(String classLocation, String sourceLocation, String sourceFile) {
@@ -111,9 +111,10 @@ final class Output {
         }
 
         @Override
-        public void declarations(String unit, List<Declaration> declarations) {
+        public void declarations(String unit, List<Declaration> declarations, int sourceLineCount) {
             json.declarationUnit = unit;
             json.declarations = declarations;
+            json.sourceLineCount = sourceLineCount;
         }
 
         void failure(int exitCode, String kind, String message) {
@@ -145,6 +146,7 @@ final class Output {
         private String caller;
         private String callee;
         private String declarationUnit;
+        private int sourceLineCount;
         private List<Declaration> declarations = List.of();
 
         JsonWriter(Writer delegate) {
@@ -196,8 +198,12 @@ final class Output {
             writeField("callee", callee, true);
             if (!declarations.isEmpty() && Objects.equals(unit, declarationUnit) && origin != null && origin.line() != null) {
                 writeDeclarations();
+                if (source == null && sourceLineCount > 0 && origin.location() != null) {
+                    source = new SourceRange(origin.location(), sourceLineCount, origin.line(), origin.line());
+                }
                 declarations = List.of();
                 declarationUnit = null;
+                sourceLineCount = 0;
             }
             if (origin != null) {
                 writeOrigin(origin);
@@ -413,8 +419,8 @@ final class Output {
         }
 
         @Override
-        public void declarations(String unit, List<Declaration> declarations) {
-            if (delegate instanceof DeclarationOutput output) output.declarations(unit, declarations);
+        public void declarations(String unit, List<Declaration> declarations, int sourceLineCount) {
+            if (delegate instanceof DeclarationOutput output) output.declarations(unit, declarations, sourceLineCount);
         }
 
         @Override
@@ -485,8 +491,8 @@ final class Output {
         }
 
         @Override
-        public void declarations(String unit, List<Declaration> declarations) {
-            if (interactive.delegate instanceof DeclarationOutput output) output.declarations(unit, declarations);
+        public void declarations(String unit, List<Declaration> declarations, int sourceLineCount) {
+            if (interactive.delegate instanceof DeclarationOutput output) output.declarations(unit, declarations, sourceLineCount);
         }
 
         @Override

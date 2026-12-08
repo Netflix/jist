@@ -84,6 +84,14 @@ Find semantic references to an exact type or member:
 jist --usages java.lang.Integer.MAX_VALUE
 ```
 
+Restrict usages to containing methods or constructors and show their declaration headers:
+
+```sh
+jist --usages --kind method --context signature java.lang.Deprecated
+```
+
+`--kind` filters the declarations containing references, not the referenced target. Repeat it to include multiple kinds; `type` includes all concrete type kinds. Annotation occurrences are ordinary type usages, alongside references in signatures, parameters, and bodies. `--context doc` adds the containing declaration's Javadoc. Without `--context`, usages retain their matching-line output.
+
 Find calls to methods matching a simple name or type/member suffix:
 
 ```sh
@@ -121,7 +129,7 @@ Stream qualified, machine-readable results:
 jist --format json java.lang.String.length
 ```
 
-JSON output streams a version 1 envelope with `format: "jist"` and a `results` array. Each result contains `text` and available structured `origin` and `source` information. Symbol listings also contain undecorated `symbol` identities and declaration `kind`; source and ClassFile presentation rows contain the owning `unit` and unprefixed `content`. Call edges also expose their `caller` and `callee` identities independently of display text. Declaration source expansions attach a `declarations` array to the first source row for each selection, with each selected declaration's `kind`, `symbol`, and available `[startLine, endLine]` range. Method symbols retain source parameter spellings when available. These identities do not change when type or unit context widens the returned source. Consumers should use these identities rather than parsing display text. `origin.classLocation` retains the defining ClassFile location separately from attached-source locations and ranges. The envelope ends with `exitCode` and `diagnostics`, for example:
+JSON output streams a version 1 envelope with `format: "jist"` and a `results` array. Each result contains `text` and available structured `origin` and `source` information. Symbol listings also contain undecorated `symbol` identities and declaration `kind`; source and ClassFile presentation rows contain the owning `unit` and unprefixed `content`. Call edges also expose their `caller` and `callee` identities independently of display text. Declaration source expansions attach a `declarations` array to the first source row for each selection, with each selected declaration's `kind`, `symbol`, and available `[startLine, endLine]` range. That first source row also includes the source location, total file line count, and the row's own range in `source`; declaration ranges remain separate from the returned source extent. Method symbols retain source parameter spellings when available. These identities do not change when type or unit context widens the returned source. Consumers should use these identities rather than parsing display text. `origin.classLocation` retains the defining ClassFile location separately from attached-source locations and ranges. The envelope ends with `exitCode` and `diagnostics`, for example:
 
 ```json
 {"format":"jist","version":1,"results":[],"exitCode":1,"diagnostics":[{"kind":"not_found","message":"Executable not found: example.Missing.run"}]}

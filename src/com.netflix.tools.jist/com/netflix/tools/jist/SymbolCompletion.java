@@ -39,7 +39,7 @@ final class SymbolCompletion {
             }
             var kinds = !relationshipKinds.isEmpty()
                     ? relationshipKinds
-                    : options.kinds().isEmpty() ? defaultKinds() : options.kinds();
+                    : options.usages() || options.kinds().isEmpty() ? defaultKinds() : options.kinds();
             var selected = options.withSource(null).withTargetAndKinds(parent(request.current()), kinds);
             var output = new CompletionOutput(request.current());
             try (var environment = new SearchEnvironment(selected)) {

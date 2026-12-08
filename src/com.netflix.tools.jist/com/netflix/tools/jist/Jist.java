@@ -158,14 +158,8 @@ public final class Jist implements ToolProvider, OptionChecker {
                 }
                 if (opts.target() != null) {
                     if (opts.usages()) {
-                        if (!opts.kinds().isEmpty()) {
-                            throw new ToolException(1, "--usages and --kind are mutually exclusive");
-                        }
-                        if (opts.source() == SourceScope.SIGNATURE
-                                || opts.source() == SourceScope.DOC
-                                || opts.source() == SourceScope.SYMBOL
-                                || opts.source() == SourceScope.NONE) {
-                            throw new ToolException(1, "--usages accepts --context body, definition, type, or unit");
+                        if (opts.source() == SourceScope.SYMBOL || opts.source() == SourceScope.NONE) {
+                            throw new ToolException(1, "--usages accepts --context body, signature, doc, definition, type, or unit");
                         }
                         new UsageSearch(environment).listUsages(opts, out, err);
                         return 0;

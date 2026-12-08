@@ -188,6 +188,12 @@ class JsonOutputTest {
             var declarations = rows.stream().flatMap(row -> row.tryGet("declarations").stream())
                     .flatMap(value -> value.asList().stream()).toList();
             assertEquals(2, declarations.size(), result.output());
+            var sourceInfo = rows.getFirst().get("source");
+            assertEquals(lines.size(), sourceInfo.get("lineCount").asInt());
+            assertEquals(rows.getFirst().get("origin").get("location").asString(), sourceInfo.get("location").asString());
+            int firstLine = rows.getFirst().get("origin").get("line").asInt();
+            assertEquals(firstLine, sourceInfo.get("range").get("startLine").asInt());
+            assertEquals(firstLine, sourceInfo.get("range").get("endLine").asInt());
             assertEquals(List.of("example.Outer.Inner.run()", "example.Outer.Inner.run(String)"),
                     declarations.stream().map(value -> value.get("symbol").asString()).toList());
             for (int index = 0; index < declarations.size(); index++) {
@@ -253,7 +259,7 @@ class JsonOutputTest {
         var sources = Files.createDirectories(directory.resolve("example"));
         for (var name : List.of("First", "Second")) {
             Files.writeString(sources.resolve(name + ".java"), "package example;\npublic class " + name
-                    + " {\n    public void run() {}\n}\n");
+                    + " {\n    public void run() {}\n" + (name.equals("Second") ? "    void helper() {}\n" : "") + "}\n");
         }
         var result = run("--source-path", directory.toString(), "--exclude-system-modules",
                 "--kind", "method", "-e", "^run$", "--context", "unit");
@@ -265,6 +271,9 @@ class JsonOutputTest {
             var declarations = row.get("declarations").asList();
             assertEquals(1, declarations.size(), result.output());
             assertEquals(row.get("unit").asString() + ".run()", declarations.getFirst().get("symbol").asString());
+            assertEquals(row.get("unit").asString().equals("example.First") ? 4 : 5,
+                    row.get("source").get("lineCount").asInt());
+            assertEquals(row.get("origin").get("location").asString(), row.get("source").get("location").asString());
             assertEquals(3, declarations.getFirst().get("range").get(0).asInt());
             assertEquals(3, declarations.getFirst().get("range").get(1).asInt());
         }

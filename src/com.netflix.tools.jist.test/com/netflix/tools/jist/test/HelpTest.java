@@ -319,7 +319,7 @@ class HelpTest {
                                                             (default: running JDK)
                   --exclude-application-classes            Exclude application classes from searches
                   --exclude-system-modules                 Exclude system modules from searches
-                  --release <release>                     Attribute source using Java SE API signatures
+                  --release <release>                     Use Java SE APIs for resolution and attribution
                                                             (does not select matching JDK source)
                   -m, --module <M,...>                    Selected compilation modules
                   --add-modules <M,...>                   Root modules (default: java.se)

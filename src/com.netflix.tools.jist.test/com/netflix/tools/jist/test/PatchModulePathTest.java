@@ -219,6 +219,18 @@ class PatchModulePathTest {
     }
 
     @Test
+    void releasePlatformPreservesPatchedSystemModuleVersions() {
+        var result = run("--patch-module", "java.logging=" + SYSTEM, "--module", "java.logging",
+                "--limit-modules", "java.base,java.logging", "--release", "17",
+                "--source", "none", "-l", "--kind", "method", "java.util.logging.Logger");
+        success(result);
+        var version = java.lang.module.ModuleFinder.ofSystem().find("java.logging").orElseThrow()
+                .descriptor().rawVersion().orElseThrow();
+        assertEquals("method java.logging@" + version + "/java.util.logging.Logger.new()\n"
+                + "method java.logging@" + version + "/java.util.logging.Logger.changed()\n", result.output());
+    }
+
+    @Test
     void patchOptionsAreRepeatableAndUsedForCompletion() {
         var output = new StringWriter();
         var error = new StringWriter();

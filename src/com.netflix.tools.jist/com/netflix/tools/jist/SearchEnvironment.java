@@ -393,8 +393,16 @@ final class SearchEnvironment implements AutoCloseable {
         var applicationReferences = new LinkedHashMap<>(compiledReferences);
         sourceModuleReferences(opts).forEach(applicationReferences::putIfAbsent);
         var systemReferences = systemModuleReferences();
+        var platformReferences = systemReferences;
+        if (opts.release() != null && Integer.parseInt(opts.release()) >= 9
+                && (!selectedModules(opts).isEmpty() || opts.addModules() != null)) {
+            platformReferences = new LinkedHashMap<>();
+            for (var descriptor : ReleasePlatform.modules(opts.release()).values()) {
+                platformReferences.put(descriptor.name(), descriptorReference(descriptor));
+            }
+        }
         var observable = new LinkedHashMap<String, java.lang.module.ModuleReference>();
-        observable.putAll(systemReferences);
+        observable.putAll(platformReferences);
         applicationReferences.forEach(observable::putIfAbsent);
         observable.putAll(upgrades);
         if (opts.limitModules() != null) {
@@ -407,7 +415,7 @@ final class SearchEnvironment implements AutoCloseable {
         var finder = new MapModuleFinder(observable);
         var applicationNames = new LinkedHashSet<>(applicationReferences.keySet());
         applicationNames.retainAll(observable.keySet());
-        var systemNames = new LinkedHashSet<>(systemReferences.keySet());
+        var systemNames = new LinkedHashSet<>(platformReferences.keySet());
         systemNames.retainAll(observable.keySet());
         var roots = moduleRoots(opts, applicationNames, systemNames);
         if (roots.isEmpty())
@@ -472,16 +480,21 @@ final class SearchEnvironment implements AutoCloseable {
                                                      module.reference().descriptor(), patchRoots, false, selectedModules(opts).contains(module.name()), inputs));
                 }
             }
-            if (systemReferences.get(module.name()) == module.reference()) {
-                systems.put(module.name(), visiblePackages);
+            var physical = systemReferences.get(module.name());
+            if (physical != null && platformReferences.get(module.name()) == module.reference()) {
+                systems.put(module.name(), visiblePackages(opts, configuration, physical.descriptor()));
             }
+        }
+        var descriptors = new LinkedHashMap<String, java.lang.module.ModuleDescriptor>();
+        for (var module : configuration.modules()) {
+            var physical = systemReferences.get(module.name());
+            descriptors.put(module.name(), physical != null && platformReferences.get(module.name()) == module.reference()
+                    ? physical.descriptor() : module.reference().descriptor());
         }
         return new ModuleResolution(List.copyOf(applications),
                                     Map.copyOf(applicationPackages),
                                     Map.copyOf(systems),
-                                    configuration.modules().stream().collect(Collectors.toUnmodifiableMap(
-                                            java.lang.module.ResolvedModule::name,
-                                            module -> module.reference().descriptor())));
+                                    Map.copyOf(descriptors));
     }
 
     private static Map<String, java.lang.module.ModuleReference> referencesByName(java.lang.module.ModuleFinder finder) {

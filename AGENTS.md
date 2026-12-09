@@ -99,7 +99,7 @@ ClassFiles are authoritative for compiled signatures and attached archive source
 definition, top-level type, and compilation-unit ranges. Source-only declarations participate
 directly in search and exact usage lookup.
 
-JDK classes resolve from the selected system image. `<java.home>/lib/src.zip` is read on demand when available. `--release` applies javac's Java SE API signatures during source attribution; it does not change the searched ClassFiles or imply matching historical JDK implementation source. Archive source stays in memory. Runtime ClassFile locations use `jrt:/` URIs.
+JDK classes resolve from the selected system image. `<java.home>/lib/src.zip` is read on demand when available. `--release` uses javac's Java SE API signatures for compilation module graphs and source attribution. ClassFile searches and their origins remain tied to the selected system image, not the signature archive; unavailable system modules can satisfy compilation graph dependencies without becoming physical search inputs. Archive source stays in memory. Runtime ClassFile locations use `jrt:/` URIs.
 
 ## Output invariants
 

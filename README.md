@@ -139,7 +139,7 @@ A successful search has `exitCode: 0` and an empty `diagnostics` array, even whe
 
 Diagnostics also remain on standard error, and `exitCode` matches the tool's return status. Errors encountered before command-line parsing selects JSON output are reported only on standard error; help, version, and completion output retain their own formats.
 
-`--release` applies javac's Java SE API signatures when Jist attributes project or attached source. It does not change the ClassFiles Jist searches or select historical JDK implementation source; when matching source is unavailable, Jist falls back to ClassFile signatures.
+`--release` uses javac's Java SE API signatures for module resolution and source attribution, including when the tool runs in a reduced runtime image. ClassFiles still come from the selected system image; this option does not select a historical JDK installation or its implementation sources. When matching source is unavailable, `jist` falls back to ClassFile signatures.
 
 Compiled caller identities and parameter signatures come from ClassFile descriptors, so a caller can be reported even when an optional parameter type is absent from the compilation context. Semantic resolution is still required for call targets and source attribution.
 
